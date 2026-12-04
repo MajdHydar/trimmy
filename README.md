@@ -73,7 +73,7 @@ npm ci
 npx tauri build
 ```
 
-`fetch-ffmpeg.ps1` downloads the pinned FFmpeg build, checks its SHA-256 checksum and the encoders Trimmy needs, and puts `ffmpeg.exe` and `ffprobe.exe` where the build expects them. The installer is written to `src-tauri/target/release/bundle/nsis/`.
+`fetch-ffmpeg.ps1` downloads the pinned FFmpeg build, checks its SHA-256 checksum and the encoders Trimmy needs, and puts `ffmpeg.exe`, `ffprobe.exe` and the FFmpeg DLLs they need where the build expects them. The installer is written to `src-tauri/target/release/bundle/nsis/`.
 
 To run the engine tests against the same FFmpeg:
 
@@ -86,4 +86,4 @@ npm test
 
 Trimmy is released under the [MIT License](LICENSE).
 
-Trimmy includes `ffmpeg.exe` and `ffprobe.exe` from [FFmpeg](https://ffmpeg.org/), which is licensed under the LGPL-3.0. They run as separate programs and are not modified. [`LICENSES/THIRD-PARTY.md`](LICENSES/THIRD-PARTY.md) lists the FFmpeg version, where its source is, and the libraries built into it. The installer and the portable zip include FFmpeg's licence and build configuration in their `LICENSES` folder, and each release includes the matching FFmpeg source archive.
+Trimmy includes `ffmpeg.exe`, `ffprobe.exe` and the FFmpeg DLLs they load from [FFmpeg](https://ffmpeg.org/), which is licensed under the LGPL-3.0. They run as separate programs and are not modified. [`LICENSES/THIRD-PARTY.md`](LICENSES/THIRD-PARTY.md) lists the FFmpeg version, where its source is, and the libraries built into it. The installer and the portable zip include FFmpeg's licence and build configuration in their `LICENSES` folder, and each release includes the matching FFmpeg source archive.

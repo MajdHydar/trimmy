@@ -41,7 +41,9 @@ describe('tauri.conf.json', () => {
   it('bundles NSIS with sidecars and licences, and never claims file types', () => {
     expect(conf.bundle.targets).toEqual(['nsis']);
     expect(conf.bundle.externalBin).toEqual(['binaries/ffmpeg', 'binaries/ffprobe']);
-    expect(conf.bundle.resources).toEqual({ 'LICENSES/': 'LICENSES/' });
+    // The shared FFmpeg build's DLLs go to the resource root, which on Windows is the folder
+    // holding trimmy.exe and the sidecars, so ffmpeg.exe and ffprobe.exe find them.
+    expect(conf.bundle.resources).toEqual({ 'LICENSES/': 'LICENSES/', 'ffmpeg-dlls/*.dll': '' });
     expect(conf.bundle.windows.nsis).toEqual({ installMode: 'currentUser', installerHooks: 'installer-hooks.nsh' });
     expect(conf.bundle.fileAssociations).toBeUndefined();
   });
@@ -101,16 +103,26 @@ describe('installer-hooks.nsh', () => {
 });
 
 describe('ffmpeg pin', () => {
-  it('pins a month-end LGPL build, never -latest-', () => {
+  it('pins a month-end shared LGPL build, never -latest-', () => {
     const pin = json('scripts/ffmpeg-pin.json');
     expect(pin).toEqual({
       repo: 'FFmpeg-Builds/FFmpeg-Builds',
       tag: 'autobuild-2026-11-30-12-45',
-      asset: 'ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-9.1.zip',
-      sha256: 'b6542fbb6d391bab3c52f77210e2403b3804b90241c3099f8497d8f4ca772536',
+      asset: 'ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1.zip',
+      sha256: '6a8af335105d39a89a4314b03d913e5e2d37a54301ba3c88e9d4a02b04fdced7',
       commit: 'b19b76de5528db185d0887a931957afbb16d3194',
     });
     expect(pin.asset).not.toContain('-latest-');
+    // Shared, not static: the static exes alone push the installer past ~80 MB.
+    expect(pin.asset).toContain('-lgpl-shared-');
+  });
+
+  it('stages the shared build\'s DLLs for bundling, never ffplay', () => {
+    const ps = read('scripts/fetch-ffmpeg.ps1');
+    expect(ps).toContain("$dllDir = Join-Path $root 'src-tauri\\ffmpeg-dlls'");
+    expect(ps).toContain("Get-ChildItem -LiteralPath $srcBin -Filter '*.dll' -File");
+    expect(ps).not.toMatch(/ffplay\.exe['"]?\s*-Destination/);
+    expect(read('.gitignore')).toMatch(/^src-tauri\/ffmpeg-dlls\/\r?$/m);
   });
 });
 

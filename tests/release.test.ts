@@ -45,6 +45,23 @@ describe('release.yml', () => {
     expect(yml).toContain(shared);
   });
 
+  it('proves the shared FFmpeg runs from the app folder and the installer stays under 80 MB', () => {
+    const check = step(build, 'Check bundled FFmpeg and installer size');
+    expect(build.indexOf(check)).toBeGreaterThan(build.indexOf('      - name: Build installer\n'));
+    expect(check).toContain("$dlls = @(Get-ChildItem src-tauri/ffmpeg-dlls -Filter *.dll -File)");
+    expect(check).toContain('& "$release/ffmpeg.exe" -hide_banner -version');
+    expect(check).toContain('& "$release/ffprobe.exe" -version');
+    expect(check.match(/if \(\$LASTEXITCODE -ne 0\) \{ throw/g)).toHaveLength(2);
+    expect(check).toContain('if ($size -ge 80000000) { throw');
+  });
+
+  it('puts the FFmpeg DLLs beside trimmy.exe in the portable zip', () => {
+    const portable = step(build, 'Assemble portable zip');
+    expect(portable).toContain("foreach ($file in @('trimmy.exe', 'ffmpeg.exe', 'ffprobe.exe') + $dlls.Name)");
+    expect(portable).toContain('Copy-Item -LiteralPath "$release/$file" -Destination $stage');
+    expect(portable).not.toContain('ffplay');
+  });
+
   it('downloads the FFmpeg source for the same pin as fetch-ffmpeg.ps1', () => {
     expect(read('scripts/fetch-ffmpeg.ps1')).toContain("Join-Path $PSScriptRoot 'ffmpeg-pin.json'");
     const dl = step(yml, 'Download FFmpeg source');

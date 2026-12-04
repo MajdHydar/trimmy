@@ -4,6 +4,7 @@ dist/
 src-tauri/target/
 src-tauri/gen/
 src-tauri/binaries/*.exe
+src-tauri/ffmpeg-dlls/
 src-tauri/LICENSES/FFMPEG-*
 .ffmpeg/
 .env*
