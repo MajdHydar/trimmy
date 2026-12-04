@@ -36,14 +36,14 @@ These are the app's own colours, which follow Windows 11.
 | On accent (handle grips) | `#000000` | `#FFFFFF` |
 | Text | `#FFFFFF` | `#1A1A1A` |
 | Secondary text | `#C8C8C8` | `#4D4D4D` |
-| Surface | `#202020` | `#FBFBFB` |
-| Layer | `#2C2C2C` | `#F3F3F3` |
+| Surface | `#202020` | `#F3F3F3` |
+| Layer | `#2C2C2C` | `#FBFBFB` |
 
 `#60CDFF` is the Windows default accent in dark mode, and `#005FB8` is its light-mode version. The app icon is always `#60CDFF`.
 
 ## Clear space and size
 
-- Leave at least the width of the mark's middle band (3/8 of the mark's width) free on every side of the mark and the lockup.
+- Leave at least the width of the mark's middle band (2/5 of the mark's width) free on every side of the mark and the lockup.
 - Don't show the lockup smaller than 24 px tall, or the mark smaller than 16 px wide.
 - At 32 px and smaller, use the files in `icon-sizes/`. They leave out the grips and sit on whole pixels so they stay sharp.
 
