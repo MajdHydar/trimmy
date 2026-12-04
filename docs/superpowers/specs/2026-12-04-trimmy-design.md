@@ -196,7 +196,12 @@ Decided parts:
   each exe and pushes the installer past ~80 MB. It includes NVENC, AMF,
   QSV and Media Foundation encoders, and no libx264 is needed.
 - **License**: MIT for Trimmy. Each release ships FFmpeg's licence, its
-  build configuration, and the matching FFmpeg source archive.
+  build configuration, and the matching FFmpeg source archive. It also
+  attaches `THIRD-PARTY-NOTICES.txt`, `third-party-lgpl-mpl-sources.tar`
+  (the source of every LGPL or MPL library built into the FFmpeg DLLs and of
+  the MPL-2.0 Rust crates, each at the commit that was built) and its
+  manifest `THIRD-PARTY-SOURCES.txt` (changed after build verification,
+  2026-12-04).
 - **Platform**: Windows 10 and 11, x64 only.
 - **Builds**: a GitHub Actions Windows runner builds the installer and
   portable zip on every push, so no build tools are needed on the owner's

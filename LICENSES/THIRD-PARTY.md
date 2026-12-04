@@ -31,6 +31,8 @@ The `win64-lgpl-shared` build links the libraries below statically into the FFmp
 
 Each script link names the upstream repository and the exact commit or tag that the build fetched (`SCRIPT_REPO` and `SCRIPT_COMMIT` at the top of the script), so the source of every library can be fetched from there. Code that some libraries bundle from other projects (for example x86inc and libyuv in libaom and libvpx, yuv2rgb and HIDAPI in SDL2, cJSON and LZ4 in librist, wepoll in libzmq, PFFFT in libsoxr, glslang and SPIRV-Tools in shaderc) is listed with its notice under that library in `THIRD-PARTY-NOTICES.txt`. So are the per-file notices in FreeType, Fontconfig, pixman, cairo and libssh whose holders or wording differ from the library's main licence file.
 
+Each release also attaches `third-party-lgpl-mpl-sources.tar`. It holds the source code of every library below that is under the LGPL or the MPL (with what the build fetched alongside it, such as gnulib, submodules and the Public Suffix List), of mingw-w64, of the MPL-2.0 Rust crates in the FFmpeg DLLs and in `trimmy.exe`, and of the FFmpeg-Builds scripts and patches, each at the commit the build used. `THIRD-PARTY-SOURCES.txt`, attached beside it, lists the repository, commit and SHA-256 of each one. `scripts/fetch-lgpl-sources.ps1` builds both from the list in `scripts/lgpl-sources.json`.
+
 ### Enabled in FFmpeg
 
 | Library | Build script | Licence | Notes |
