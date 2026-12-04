@@ -25,7 +25,7 @@ describe('videoKbpsFor', () => {
 });
 
 describe('estimateSmallSeconds', () => {
-  it('30 s on nvenc', () => expect(estimateSmallSeconds(30, 'h264_nvenc')).toBe(10));
+  it('30 s on nvenc', () => expect(estimateSmallSeconds(30, 'h264_nvenc')).toBe(25));
 });
 
 describe('planSmall', () => {

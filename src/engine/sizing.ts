@@ -24,9 +24,11 @@ const LADDER = [
   { h: 720, fps: 30 },
 ];
 
+// Realtime speed multipliers. nvenc and amf measured on the owner's PC (30 s of a 3440x1440 120 fps clip,
+// including size-fit retries); qsv and mf are not measured.
 const MULT: Record<H264Encoder, number> = {
-  h264_nvenc: 4,
-  h264_amf: 2.5,
+  h264_nvenc: 1.5,
+  h264_amf: 0.5,
   h264_qsv: 2.5,
   h264_mf: 1,
 };
