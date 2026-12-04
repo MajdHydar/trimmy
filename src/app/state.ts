@@ -94,11 +94,25 @@ export function reduce(state: AppState, action: Action): AppState {
     case 'saved':
       switch (action.type) {
         case 'back': return state.back;
+        case 'open': return { kind: 'loading', path: action.path };
         case 'reset': return { kind: 'empty' };
         case 'thumbsReady': return { ...state, back: { ...state.back, thumbs: action.thumbs } };
         default: return state;
       }
   }
+}
+
+/** A save is running: the clip cannot be closed or replaced until it ends or is cancelled. */
+const saving = (s: AppState) => s.kind === 'trim' && s.saving !== undefined;
+
+/** Whether there is an open (or opening) clip that can be closed now, back to the empty screen. */
+export function canClose(s: AppState): boolean {
+  return s.kind !== 'empty' && !saving(s);
+}
+
+/** Whether a dropped file opens now, replacing whatever clip is open. Drops during a save are ignored. */
+export function dropOpens(s: AppState): boolean {
+  return !saving(s);
 }
 
 /** 32-bit FNV-1a of the UTF-8 bytes of `text`, as 8 hex digits. */

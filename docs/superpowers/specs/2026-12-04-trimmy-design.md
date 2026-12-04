@@ -91,6 +91,19 @@ Three states in one window. They match the mockup.
   handle, the full-quality button's line says so, e.g. "Starts 2.1 s earlier
   than your handle so it stays full quality." Below 0.5 s, say nothing. That
   covers the owner's clips.
+- **Close video** (added after first build, owner request 2026-12-04): a
+  small X at the top-right corner of the preview, labelled "Close video"
+  (tooltip and screen-reader name). It pauses playback, stops any preview
+  or thumbnail work still running for that clip, deletes that clip's
+  temporary preview files, and goes back to Empty with "Choose a file"
+  focused. It is disabled while a save runs (that screen has Cancel). It is
+  a normal button reached with Tab; Esc does not close the clip. The
+  "Preparing preview…" screen's Cancel link and Saved's Trim another do the
+  same clean-up.
+- **Drop to replace** (added after first build, owner request 2026-12-04):
+  dropping a video on the Trim or Saved screen, or while a file is still
+  opening, opens the new file in place of the current one, with the same
+  clean-up as Close video. Drops are ignored while a save runs.
 
 ### 3.3 Saved
 - A check mark, "Saved", the file name and its size.

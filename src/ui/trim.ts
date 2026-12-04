@@ -52,12 +52,15 @@ export function smallLine(
 
 const PLAY = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>';
 const PAUSE = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5h3v11H4zM9 2.5h3v11H9z"/></svg>';
+const CLOSE = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
 
 export interface TrimDeps {
   url: (path: string) => string;
   dispatch: (a: Action) => void;
   save: (mode: SaveMode) => void;
   cancelSave: () => void;
+  /** Closes this clip and goes back to the empty screen (the X on the preview). */
+  close: () => void;
 }
 
 /** Things the view shows that are not in the app state. */
@@ -79,6 +82,7 @@ export class TrimView {
   private s: Trim;
   private readonly video: HTMLVideoElement;
   private readonly videoBox: HTMLElement;
+  private readonly closeBtn: HTMLButtonElement;
   private readonly bar: HTMLElement;
   private readonly strip: HTMLElement;
   private readonly cutL: HTMLElement;
@@ -106,7 +110,9 @@ export class TrimView {
     this.s = s;
     this.video = h('video', { preload: 'auto', disablepictureinpicture: '', playsinline: '' });
     this.video.src = deps.url(s.previewPath);
-    this.videoBox = h('div', { class: 'video' }, this.video);
+    this.closeBtn = h('button', { class: 'close', type: 'button', title: S.closeVideo, 'aria-label': S.closeVideo },
+      icon(CLOSE));
+    this.videoBox = h('div', { class: 'video' }, this.video, this.closeBtn);
 
     this.strip = h('div', { class: 'strip' });
     this.cutL = h('div', { class: 'cutaway' });
@@ -178,6 +184,10 @@ export class TrimView {
     v.addEventListener('play', () => this.playBtn.firstElementChild?.replaceWith(icon(PAUSE)));
     v.addEventListener('pause', () => this.playBtn.firstElementChild?.replaceWith(icon(PLAY)));
 
+    this.closeBtn.addEventListener('click', () => {
+      this.pause();
+      this.deps.close();
+    });
     this.playBtn.addEventListener('click', () => this.togglePlay());
     this.soundBtn.addEventListener('click', () => this.deps.dispatch({ type: 'toggleSound' }));
 
@@ -313,6 +323,8 @@ export class TrimView {
     small.sub.textContent = sl.text || ' ';
     small.button.disabled = !sl.enabled;
     small.note.hidden = true;
+
+    this.closeBtn.disabled = s.saving !== undefined;
 
     this.error.textContent = s.error ?? '';
     this.error.hidden = !s.error;

@@ -1,11 +1,14 @@
 import './styles.css';
-import { cacheId, reduce, type Action, type AppState, type SaveMode, type Trim } from './app/state';
+import {
+  cacheId, canClose, dropOpens, reduce, type Action, type AppState, type SaveMode, type Trim,
+} from './app/state';
 import { cachedEncoder } from './app/encoderCache';
+import { keyframePlan, ownedByAnother, type KeyframeTarget } from './app/session';
 import { DEFAULT_ACCENTS, loadAccents, loadMica } from './app/theme';
 import type { H264Encoder } from './engine/encoders';
 import { findStartKeyframe } from './engine/keyframes';
 import { outputPath } from './engine/naming';
-import { makeProxy, makeThumbnails, needsProxy } from './engine/preview';
+import { makeProxy, makeThumbnails, needsProxy, THUMB_COUNT, tidyPreviewFiles } from './engine/preview';
 import { probe } from './engine/probe';
 import { runLossless, runSmall } from './engine/save';
 import { EngineError, type EngineErrorCode } from './engine/types';
@@ -24,12 +27,13 @@ const root = document.getElementById('app') as HTMLElement;
 let state: AppState = { kind: 'empty' };
 let encoder: H264Encoder | null | undefined; // undefined while detection runs
 let preparing = false;
-let loadToken = 0;
-let loadAbort: AbortController | null = null;
+let focusChoose = false; // after closing a clip, focus "Choose a file"
 let saveAbort: AbortController | null = null;
 let trimView: TrimView | null = null;
 let keyframe: { info: Trim['info']; startS: number; keyframeS: number } | null = null;
 let keyframeTimer: number | undefined;
+let keyframeAbort: AbortController | null = null; // the running keyframe ffprobe, killed when superseded or closed
+let keyframePending: KeyframeTarget<Trim['info']> | null = null; // what the scheduled or running search is for
 
 // ---------- theme ----------
 
@@ -106,17 +110,18 @@ function render(): void {
   switch (state.kind) {
     case 'empty': {
       const error = state.error;
-      mount(`empty:${error ?? ''}`, () => renderEmpty({ error, onChoose: () => void choose() }));
+      mount(`empty:${error ?? ''}`, () => renderEmpty({ error, onChoose: () => void choose(), focus: focusChoose }));
+      focusChoose = false;
       break;
     }
     case 'loading':
-      mount(`loading:${preparing}`, () => renderLoading({ preparing, onCancel: cancelLoad }));
+      mount(`loading:${preparing}`, () => renderLoading({ preparing, onCancel: closeVideo }));
       break;
     case 'trim': {
       if (!trimView) {
         unmount();
         trimView = new TrimView(state, {
-          url: fileUrl, dispatch, save: (m) => void save(m), cancelSave: () => saveAbort?.abort(),
+          url: fileUrl, dispatch, save: (m) => void save(m), cancelSave: () => saveAbort?.abort(), close: closeVideo,
         });
         root.append(trimView.el);
       } else if (mounted) {
@@ -139,7 +144,7 @@ function render(): void {
         outPath, bytes,
         onCopy: () => copyFileToClipboard(outPath),
         onReveal: () => void revealInFolder(outPath).catch(() => {}),
-        onAnother: () => dispatch({ type: 'reset' }),
+        onAnother: closeVideo,
       }));
       break;
     }
@@ -151,14 +156,34 @@ function render(): void {
 function watchKeyframe(): void {
   if (state.kind !== 'trim') return;
   const { info, start } = state;
-  if (keyframe?.info === info && keyframe.startS === start) return;
-  window.clearTimeout(keyframeTimer);
+  const want = { info, startS: start };
+  // Only a new start (or clip) restarts the search; other changes (end handle, sound, progress) leave it running.
+  const plan = keyframePlan(want, keyframe, keyframePending);
+  if (plan === 'keep') return;
+  stopKeyframe();
+  if (plan === 'stop') return;
+  keyframePending = want;
   keyframeTimer = window.setTimeout(() => {
-    findStartKeyframe(tauriRunner, info, start).then((keyframeS) => {
-      keyframe = { info, startS: start, keyframeS };
+    const ac = new AbortController();
+    keyframeAbort = ac;
+    findStartKeyframe(tauriRunner, info, start, ac.signal).then((keyframeS) => {
+      if (ac.signal.aborted) return; // an abandoned search must not overwrite a newer answer
+      keyframe ={ info, startS: start, keyframeS };
       if (state.kind === 'trim' && state.info === info && state.start === start) render();
-    }).catch(() => {});
+    }).catch(() => {}).finally(() => {
+      if (keyframeAbort === ac) {
+        keyframeAbort = null;
+        keyframePending = null;
+      }
+    });
   }, 150);
+}
+
+function stopKeyframe(): void {
+  window.clearTimeout(keyframeTimer);
+  keyframeAbort?.abort();
+  keyframeAbort = null;
+  keyframePending = null;
 }
 
 // ---------- opening a file ----------
@@ -169,12 +194,45 @@ const PROBE_ERRORS: Partial<Record<EngineErrorCode, string>> = {
 
 const canPlay = (mime: string) => document.createElement('video').canPlayType(mime) !== '';
 
+/**
+ * Background work for the open clip: the preview copy and thumbnails in its cache folder. Closing or replacing the
+ * clip aborts it (killing its ffmpeg runs), waits for those runs to stop, then deletes the cache files.
+ * `key` is the cache folder's id (one folder per source file), claimed as soon as the probe succeeds.
+ */
+interface Session { abort: AbortController; key: string | null; dir: string | null; tasks: Promise<unknown>[] }
+let session: Session | null = null;
+const TIDY_WAIT_MS = 3000;
+/** Per cache folder: settles once every ended session's runs in it have stopped and its files are tidied. */
+const tidying = new Map<string, Promise<unknown>>();
+
+/** The one test every delete `s` makes in folder `key` goes through: has another open clip taken the folder? */
+const folderTaken = (s: Session, key: string) => () => ownedByAnother(session, s, key);
+
+function endSession(): void {
+  stopKeyframe();
+  const s = session;
+  session = null;
+  if (!s) return;
+  s.abort.abort();
+  const { key, dir } = s;
+  // key and dir are set together, so a session without them never claimed a folder and has nothing to tidy.
+  if (!key || !dir) return;
+  // Each session tidies on its own, so one stuck process never keeps another session's files around. There is no
+  // time limit: if the same file is reopened meanwhile, the open clip owns the folder again and nothing is deleted.
+  // Best effort: a file the webview still holds stays until the next run overwrites it.
+  const tidy = Promise.allSettled(s.tasks).then(() => tidyPreviewFiles(dir, deleteFile, folderTaken(s, key)));
+  const all = Promise.allSettled([tidying.get(key), tidy]);
+  tidying.set(key, all);
+  void all.then(() => { if (tidying.get(key) === all) tidying.delete(key); });
+}
+
 async function openFile(path: string): Promise<void> {
-  const token = ++loadToken;
-  const live = () => token === loadToken;
-  loadAbort?.abort();
-  loadAbort = new AbortController();
-  const { signal } = loadAbort;
+  if (!dropOpens(state)) return;
+  endSession();
+  const mine: Session = { abort: new AbortController(), key: null, dir: null, tasks: [] };
+  session = mine;
+  const live = () => session === mine;
+  const { signal } = mine.abort;
   preparing = false;
   keyframe = null;
   dispatch({ type: 'open', path });
@@ -182,23 +240,41 @@ async function openFile(path: string): Promise<void> {
     const info = await probe(tauriRunner, path);
     if (!live()) return;
     const cacheSub = cacheId(path, info.sizeBytes);
+    // temp_dir only creates the folder; no file is written to it before the claim below.
     const dir = await tempDir(cacheSub);
+    if (!live()) return;
+    // Claim the folder (key and dir together, so whoever ends this session can always tidy it) before anything is
+    // written to it: from here on an earlier session's cleanup deletes nothing there, and ending this session
+    // tidies the folder instead, including anything the earlier session's cleanup left behind.
+    mine.key = cacheSub;
+    mine.dir = dir;
+    // Reopening the file just closed uses the same folder: give its killed ffmpeg runs a moment to stop so they
+    // do not write over the new files, but never wait long on a process that will not die.
+    const earlier = tidying.get(cacheSub);
+    if (earlier) await Promise.race([earlier, new Promise((r) => window.setTimeout(r, TIDY_WAIT_MS))]);
+    if (!live()) return;
     let previewPath = path;
     if (needsProxy(info, canPlay)) {
       preparing = true;
       render();
       const enc = await encoderReady;
+      if (!live()) return;
       // If the proxy fails or ffmpeg cannot start, fall back to the original: saving still works without a preview.
-      const proxy = await makeProxy(tauriRunner, info, dir, enc, signal);
+      const run = makeProxy(tauriRunner, info, dir, enc, signal);
+      mine.tasks.push(run);
+      const proxy = await run;
       if (!live()) return;
       if (proxy) previewPath = proxy;
     }
     preparing = false;
     dispatch({ type: 'loaded', info, previewPath });
-    // temp_dir creates the folder (again, if it was cleaned up meanwhile); delete_file tidies a failed run.
-    const thumbFs = { ensureDir: async () => { await tempDir(cacheSub); }, deleteFile };
-    makeThumbnails(tauriRunner, info, dir, thumbFs).then((thumbs) => {
-      if (live()) dispatch({ type: 'thumbsReady', thumbs });
+    // temp_dir creates the folder (again, if it was cleaned up meanwhile); delete_file tidies a failed run, but only
+    // while no reopened clip owns the folder (a run killed by closing can take a while to die).
+    const thumbFs = { ensureDir: async () => { await tempDir(cacheSub); }, deleteFile, inUse: folderTaken(mine, cacheSub) };
+    const thumbs = makeThumbnails(tauriRunner, info, dir, thumbFs, THUMB_COUNT, 4, signal);
+    mine.tasks.push(thumbs);
+    thumbs.then((t) => {
+      if (live()) dispatch({ type: 'thumbsReady', thumbs: t });
     }).catch(() => {});
   } catch (e) {
     if (!live()) return;
@@ -208,10 +284,14 @@ async function openFile(path: string): Promise<void> {
   }
 }
 
-function cancelLoad(): void {
-  loadToken++;
-  loadAbort?.abort();
+/** The X on the preview, Cancel while the preview is prepared, and Trim another: back to the empty screen. */
+function closeVideo(): void {
+  if (!canClose(state)) return;
+  trimView?.pause();
+  endSession();
   preparing = false;
+  keyframe = null;
+  focusChoose = true;
   dispatch({ type: 'reset' });
 }
 
@@ -298,7 +378,8 @@ async function start(): Promise<void> {
   void loadAccents(accentColors).then((a) => { accents = a; applyTheme(); });
   void loadMica(supportsMica).then((m) => document.documentElement.classList.toggle('mica', m));
   void encoderReady.then((enc) => { encoder = enc; render(); });
-  void onFileDrop((path) => { if (state.kind === 'empty') void openFile(path); });
+  // A drop opens the file from any screen, replacing the open clip, except while a save runs.
+  void onFileDrop((path) => { if (dropOpens(state)) void openFile(path); });
 
   const path = await launchFile().catch(() => null);
   if (path) void openFile(path);
