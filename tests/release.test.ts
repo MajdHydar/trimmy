@@ -173,7 +173,7 @@ describe('README.md', () => {
 
   it('links downloads, the screenshot and the licences', () => {
     expect(md).toContain('](https://github.com/MajdHydar/trimmy/releases/latest)');
-    expect(md).toContain('](docs/screenshot.png)');
+    expect(md).toContain('src="docs/screenshots/trim.png"');
     expect(md).toContain('`Trimmy-portable.zip`');
     expect(md).toContain('Not the macOS clipboard app called Trimmy.');
     expect(md).toContain('[MIT License](LICENSE)');

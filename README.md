@@ -1,10 +1,45 @@
-# Trimmy
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/banner-dark.png">
+    <img alt="Trimmy. Trim a video in seconds. Save it in full quality, or small enough for Discord." src="docs/brand/banner-light.png" width="800">
+  </picture>
+</p>
 
 Trimmy is a tiny video trimmer for Windows. Drop a clip, keep the part you want, save it in full quality or small enough for Discord and WhatsApp.
 
-![Trimmy's three screens: drop a video, trim it, saved](docs/screenshot.png)
+[![Build](https://github.com/MajdHydar/trimmy/actions/workflows/build.yml/badge.svg)](https://github.com/MajdHydar/trimmy/actions/workflows/build.yml)
+[![Latest release](https://img.shields.io/github/v/release/MajdHydar/trimmy)](https://github.com/MajdHydar/trimmy/releases/latest)
+[![License: MIT](https://img.shields.io/github/license/MajdHydar/trimmy)](LICENSE)
+
+[Download](#download) · [How it works](#how-it-works) · [Build from source](#build-from-source)
 
 Not the macOS clipboard app called Trimmy.
+
+<p align="center">
+  <img alt="Trimmy's trim screen: a video preview, a trim bar with two handles, and the buttons Save in full quality and Save smaller file." src="docs/screenshots/trim.png" width="720"><br>
+  <em>Move the two handles, then pick how to save.</em>
+</p>
+
+<table>
+  <tr>
+    <td width="33%"><img alt="Trimmy's start screen with the text Drop a video here and a Choose a file button." src="docs/screenshots/drop.png"></td>
+    <td width="33%"><img alt="Trimmy's trim screen with a sunset video and the middle part selected." src="docs/screenshots/trim.png"></td>
+    <td width="33%"><img alt="Trimmy's saved screen with the new file name and the buttons Copy file and Show in folder." src="docs/screenshots/saved.png"></td>
+  </tr>
+  <tr>
+    <td align="center">1. Drop a video</td>
+    <td align="center">2. Trim it</td>
+    <td align="center">3. Copy or find the new file</td>
+  </tr>
+</table>
+
+## Why Trimmy
+
+- **A replacement for the old Photos Trim.** Open a clip, move two handles, save. No timeline, no project, no export settings.
+- **Full quality without re-encoding.** The video is copied exactly as it is, so a 30 second cut takes about 2 seconds and loses nothing.
+- **Small enough for Discord and WhatsApp.** One button makes a file under 20 MB, which fits Discord's free upload limit.
+- **Private.** It works offline. Your video never leaves your PC, and there are no accounts or telemetry.
+- **Small and quick.** The installer is about 53 MB and the window opens in a fraction of a second (see [Tested on](#tested-on)).
 
 ## Download
 
@@ -33,13 +68,18 @@ This appears because Trimmy is an unsigned open-source app. Signing needs a paid
    - **Save smaller file** makes a file under 20 MB, which fits Discord's free upload limit and also works on WhatsApp. It uses up to 1080p and 60 fps. For longer selections it lowers the frame rate to 30 fps, then the resolution to 720p. If the selection is too long even for that, Trimmy tells you the longest length that fits.
 4. The new file is saved next to the original as `<name> (trimmed).mp4` or `<name> (small).mp4`. Trimmy never overwrites a file: if the name is taken, it adds a number, such as `<name> (trimmed 2).mp4`.
 
-After saving, **Copy file** puts the file itself on the clipboard, so you can paste it into a Discord or WhatsApp chat on your PC with Ctrl+V. **Show in folder** opens it in File Explorer.
+After saving, **Copy file** puts the file itself on the clipboard, so you can paste it into a Discord or WhatsApp chat on your PC with Ctrl+V. **Show in folder** opens it in File Explorer. On WhatsApp, attach a full-quality file as a Document, or WhatsApp shrinks it.
 
 Turn **Sound** off to save the file without audio.
 
-Keyboard: Space plays or pauses the selection. Left and Right move the last handle you touched by one frame, and Shift+Left and Shift+Right by one second. On the saved screen, Esc goes back to the same selection, in case you want the other version too.
+### Keyboard shortcuts
 
-Trimmy works offline. Your video never leaves your PC, and there are no accounts or telemetry.
+| Key | What it does |
+| --- | --- |
+| Space | Play or pause the selection |
+| Left, Right | Move the last handle you touched by one frame |
+| Shift+Left, Shift+Right | Move it by one second |
+| Esc (on the saved screen) | Go back to the same selection, to save the other version too |
 
 ### Smaller files and your graphics card
 
@@ -54,6 +94,35 @@ HDR clips are converted to standard colour, and if a clip has more than one audi
 - AMD integrated graphics
 
 Not yet tested: Intel graphics (Quick Sync) and Windows 10.
+
+These numbers come from one PC (an RTX 5080), so yours will differ:
+
+| What | Time |
+| --- | --- |
+| Window appears | about 0.15 s |
+| First frame of a 1 GB, 3440x1440, 120 fps clip | about 0.7 s |
+| Save 30 s in full quality (exact copy) | about 1.7 s |
+| Save 30 s as a smaller file, NVIDIA | about 5.5 s |
+| Save 30 s as a smaller file, AMD | about 17 s |
+
+The smaller file was under 19 MB. The installer is about 53 MB.
+
+## FAQ
+
+**Why does the full-quality cut start a little earlier than my handle?**
+A copy without re-encoding can only begin on a keyframe, a frame the video can be decoded from. Trimmy starts at the keyframe at or before your handle. If that is more than half a second early, the button says how much. **Save smaller file** starts exactly where your handle is.
+
+**Why does my smaller file look softer?**
+It has to fit in 20 MB, so it is re-encoded at a lower bitrate. The longer the selection, the less data each second gets, so Trimmy lowers the frame rate and then the resolution. A shorter selection looks better. Use **Save in full quality** when quality matters more than size.
+
+**Where does Trimmy put temporary files?**
+In `%TEMP%\Trimmy`, one folder per open clip, holding a preview copy (only when your PC can't play the original) and thumbnails. Closing the clip deletes them, and Trimmy removes leftovers from a crashed session the next time it starts. Your saved files go next to the original.
+
+**Does it upload my video?**
+No. Trimmy works offline, has no accounts and sends no telemetry. Your video stays on your PC.
+
+**Does it run on Windows 10?**
+It is built for 64-bit Windows 10 and 11, but it has only been tested on Windows 11 so far. If it doesn't work for you, please [open an issue](https://github.com/MajdHydar/trimmy/issues/new/choose).
 
 ## Build from source
 
@@ -87,3 +156,7 @@ npm test
 Trimmy is released under the [MIT License](LICENSE).
 
 Trimmy includes `ffmpeg.exe`, `ffprobe.exe` and the FFmpeg DLLs they load from [FFmpeg](https://ffmpeg.org/), which is licensed under the LGPL-3.0. They run as separate programs and are not modified. [`LICENSES/THIRD-PARTY.md`](LICENSES/THIRD-PARTY.md) lists the FFmpeg version, where its source is, and the libraries built into it. The installer and the portable zip include FFmpeg's licence and build configuration in their `LICENSES` folder, together with `THIRD-PARTY-NOTICES.txt`, which holds the copyright notices and licence texts of FFmpeg, the libraries built into it, and the Rust and JavaScript packages built into Trimmy. Each release includes the matching FFmpeg source archive, and `third-party-lgpl-mpl-sources.tar` with the source code of every LGPL or MPL library built into it.
+
+## Credits
+
+Trimmy is built on [FFmpeg](https://ffmpeg.org/), which does all the video work, and [Tauri](https://tauri.app/), which provides the app window. The logo and banner are in [`docs/brand`](docs/brand/README.md).

@@ -3,6 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "description": "A tiny video trimmer for Windows. Keep the part you want in full quality, or save it small enough for Discord and WhatsApp.",
   "license": "MIT",
   "scripts": {
     "dev": "vite",
