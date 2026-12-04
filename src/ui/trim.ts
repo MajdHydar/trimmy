@@ -8,8 +8,34 @@ import { estimateSmallSeconds, planSmall } from '../engine/sizing';
 import type { MediaInfo } from '../engine/types';
 import { fill, S } from '../strings';
 import { h, icon, withStrong } from './dom';
+import { pointerFocus, watchPointerFocus } from './focus';
 
-const HANDLE_W = 14; // px, matches .handle in styles.css
+const HANDLE_W = 14; // px, matches .handle and the .track inset in styles.css
+
+// ---- trim bar geometry (pure) ----
+// The handles sit outside the selection, so the track (the strip that maps to the clip's time) is inset by one
+// handle width at each end of the bar. At start 0 and end = duration the handles then lie inside the bar.
+
+/** Box of a horizontal span, as from getBoundingClientRect(). */
+export interface Span { left: number; width: number }
+
+/** The track inside a bar `bar` wide. */
+export function trackOf(bar: Span): Span {
+  return { left: bar.left + HANDLE_W, width: Math.max(0, bar.width - 2 * HANDLE_W) };
+}
+
+/** Pixel x of time `t` on the track. */
+export function trackX(track: Span, t: number, durationS: number): number {
+  return track.left + (durationS > 0 ? (t / durationS) * track.width : 0);
+}
+
+/**
+ * Time under pointer x on the track, clamped to the clip. `grab` is how far from the value's position the handle
+ * was first grabbed, so dragging keeps that point under the pointer instead of jumping the edge to it.
+ */
+export function timeAtPointer(track: Span, clientX: number, durationS: number, grab = 0): number {
+  return timeAt(clientX - grab - track.left, track.width, durationS);
+}
 
 // ---- button lines (pure) ----
 
@@ -87,6 +113,7 @@ export class TrimView {
   private readonly video: HTMLVideoElement;
   private readonly videoBox: HTMLElement;
   private readonly closeBtn: HTMLButtonElement;
+  private readonly preparing: HTMLElement;
   private readonly bar: HTMLElement;
   private readonly strip: HTMLElement;
   private readonly cutL: HTMLElement;
@@ -118,7 +145,9 @@ export class TrimView {
     this.shownPreview = s.previewPath;
     this.closeBtn = h('button', { class: 'close', type: 'button', title: S.closeVideo, 'aria-label': S.closeVideo },
       icon(CLOSE));
-    this.videoBox = h('div', { class: 'video' }, this.video, this.closeBtn);
+    this.preparing = h('div', { class: 'preparing', role: 'status' }, S.preparingPreview);
+    this.preparing.hidden = true;
+    this.videoBox = h('div', { class: 'video' }, this.video, this.preparing, this.closeBtn);
 
     this.strip = h('div', { class: 'strip' });
     this.cutL = h('div', { class: 'cutaway' });
@@ -127,8 +156,10 @@ export class TrimView {
     this.hStart = h('div', { class: 'handle l', role: 'slider', tabindex: '0', 'aria-label': S.start });
     this.hEnd = h('div', { class: 'handle r', role: 'slider', tabindex: '0', 'aria-label': S.end });
     this.playhead = h('div', { class: 'playhead' });
-    this.bar = h('div', { class: 'trim', 'aria-label': S.trimBar },
+    // Positions inside the track are percentages of the clip; the track is inset by a handle width (trackOf).
+    const track = h('div', { class: 'track' },
       this.strip, this.cutL, this.cutR, this.keep, this.hStart, this.hEnd, this.playhead);
+    this.bar = h('div', { class: 'trim', 'aria-label': S.trimBar }, track);
 
     this.tStart = h('span');
     this.tKeep = h('span');
@@ -163,10 +194,11 @@ export class TrimView {
     }, fillEl);
     const cancel = h('button', { class: 'link', type: 'button' }, S.cancel);
     cancel.addEventListener('click', () => this.deps.cancelSave());
+    // The button and its progress card share one grid cell and swap with visibility (`off`), so the slot keeps the
+    // height of the taller one and nothing below or above it moves when a save starts or ends.
     const head = h('span', { class: 't' }, title);
-    const progress = h('div', { class: `save progress${accent ? ' accent' : ''}` },
+    const progress = h('div', { class: `save progress off${accent ? ' accent' : ''}` },
       h('span', { class: 'head' }, head, cancel), meter);
-    progress.hidden = true;
     const wrap = h('div', { class: 'slot' }, button, progress);
     return { wrap, button, sub, note, progress, meter, fill: fillEl, cancel, head, title, pulse: null };
   }
@@ -224,12 +256,17 @@ export class TrimView {
 
     this.bar.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
-      const r = this.bar.getBoundingClientRect();
       v.pause();
-      this.seek(timeAt(e.clientX - r.left, r.width, this.s.info.durationS));
+      this.seek(timeAtPointer(this.trackSpan(), e.clientX, this.s.info.durationS));
     });
     this.dragHandle(this.hStart, 'start');
     this.dragHandle(this.hEnd, 'end');
+  }
+
+  /** The track's box on screen: the part of the bar that maps to the clip's time. */
+  private trackSpan(): Span {
+    const r = this.bar.getBoundingClientRect();
+    return trackOf({ left: r.left, width: r.width });
   }
 
   private dragHandle(el: HTMLElement, which: 'start' | 'end'): void {
@@ -238,20 +275,22 @@ export class TrimView {
     el.addEventListener('focus', () => {
       this.deps.dispatch(which === 'start' ? { type: 'setStart', t: this.s.start } : { type: 'setEnd', t: this.s.end });
     });
+    watchPointerFocus(el);
     el.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
       e.preventDefault();
       e.stopPropagation();
       el.setPointerCapture(e.pointerId);
-      el.focus({ preventScroll: true });
+      // A mouse press focuses the handle without the keyboard focus ring.
+      pointerFocus(el);
       this.video.pause();
-      const r = this.bar.getBoundingClientRect();
+      const track = this.trackSpan();
       const dur = this.s.info.durationS;
       // Keep the grab point under the pointer instead of jumping the edge to it.
-      const offset = e.clientX - (r.left + (dur > 0 ? (value() / dur) * r.width : 0));
+      const grab = e.clientX - trackX(track, value(), dur);
       this.seek(value());
       const move = (ev: PointerEvent) => {
-        const t = timeAt(ev.clientX - offset - r.left, r.width, dur);
+        const t = timeAtPointer(track, ev.clientX, dur, grab);
         this.deps.dispatch(which === 'start' ? { type: 'setStart', t } : { type: 'setEnd', t });
         this.seek(value());
       };
@@ -350,7 +389,18 @@ export class TrimView {
     }
 
     this.soundBtn.setAttribute('aria-checked', String(s.sound));
+    // A clip with no audio track: the toggle stays off and cannot be pressed, and says why.
+    const silent = info.audio.length === 0;
+    this.soundBtn.disabled = silent;
+    if (silent) {
+      this.soundBtn.title = S.noSound;
+      this.soundBtn.setAttribute('aria-description', S.noSound);
+    } else {
+      this.soundBtn.removeAttribute('title');
+      this.soundBtn.removeAttribute('aria-description');
+    }
     this.video.muted = !s.sound;
+    this.preparing.hidden = !s.preparing;
 
     const full = this.slots.full;
     full.sub.textContent = fullLine(info, start, end);
@@ -389,8 +439,8 @@ export class TrimView {
     for (const m of ['full', 'small'] as const) {
       const sl = this.slots[m];
       const active = m === mode;
-      sl.button.hidden = active;
-      sl.progress.hidden = !active;
+      sl.button.classList.toggle('off', active);
+      sl.progress.classList.toggle('off', !active);
       sl.wrap.inert = mode !== undefined && !active;
       if (active && saving) {
         const starting = !(saving.progress > 0);
@@ -420,7 +470,7 @@ export class TrimView {
    */
   restoreFocus(): void {
     const b = this.lastSaved && this.slots[this.lastSaved].button;
-    const target = b && !b.disabled && !b.hidden ? b : this.hStart;
+    const target = b && !b.disabled && !b.classList.contains('off') ? b : this.hStart;
     target.focus({ preventScroll: true });
   }
 

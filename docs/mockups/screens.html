@@ -78,6 +78,9 @@
   }
 
   .trim { margin: 16px 0 8px; position: relative; height: 60px; }
+  /* The part of the bar that maps to the clip's time, inset by the handle width so the handles stay inside the
+     bar at start 0 and at the end (changed after build verification, 2026-12-04). */
+  .track { position: absolute; inset: 0 14px; }
   .strip { position: absolute; inset: 8px 0; border-radius: 4px; overflow: hidden; display: flex; }
   .strip i { flex: 1; border-right: 1px solid #111; background: linear-gradient(160deg, #4B5966, #2A3036 60%, #54483D); }
   .strip i:nth-child(3n) { background: linear-gradient(160deg, #46524A, #262B2E 60%, #4A5663); }
@@ -98,9 +101,11 @@
   .sw::after { content: ""; position: absolute; top: 4px; right: 4px; width: 12px; height: 12px; border-radius: 50%; background: var(--on-accent); }
 
   .saves { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  .save { text-align: left; display: block; padding: 14px 16px; border-radius: 6px; line-height: 1.35; }
+  /* Titles sit at the top so they line up when the two lines wrap differently; the line wraps without an orphan
+     (both changed after build verification, 2026-12-04). */
+  .save { text-align: left; display: flex; flex-direction: column; justify-content: flex-start; align-items: stretch; gap: 0; padding: 14px 16px; border-radius: 6px; line-height: 1.35; }
   .save .t { display: block; font: 600 16px/1.25 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; margin-bottom: 3px; }
-  .save .s { display: block; font-size: 13px; }
+  .save .s { display: block; font-size: 13px; text-wrap: pretty; }
   .save.accent .s { color: #0E2E3D; }
   .save:not(.accent) .s { color: var(--text-3); }
   .hint { margin-top: 10px; font-size: 13px; color: var(--text-3); }
@@ -166,7 +171,7 @@
       <div class="body">
         <div class="video"><div class="frame"></div><button class="close" title="Close video" aria-label="Close video"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>
 
-        <div class="trim" aria-label="Trim bar">
+        <div class="trim" aria-label="Trim bar"><div class="track">
           <div class="strip"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
           <div class="cutaway" style="left:0; width:13.6%"></div>
           <div class="cutaway" style="left:46.2%; right:0"></div>
@@ -174,7 +179,7 @@
           <div class="handle l" style="left:calc(13.6% - 14px)"></div>
           <div class="handle r" style="left:46.2%"></div>
           <div class="playhead" style="left:20.8%"></div>
-        </div>
+        </div></div>
         <div class="times">
           <span>Start <strong>0:12.25</strong></span>
           <span>Keeping <strong>29.4 s</strong> of 1:30</span>

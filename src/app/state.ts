@@ -5,8 +5,11 @@ export type SaveMode = 'full' | 'small';
 
 export type Trim = {
   kind: 'trim'; info: MediaInfo; previewPath: string; thumbs: string[]; start: number; end: number;
+  /** Always false for a clip with no audio track, which has no sound to keep. */
   sound: boolean; lastHandle: 'start' | 'end'; error?: string;
   saving?: { mode: SaveMode; progress: number };
+  /** A preview copy is being made because the original would not play after all. */
+  preparing?: boolean;
 };
 
 export type AppState =
@@ -20,6 +23,8 @@ export type Action =
   | { type: 'open'; path: string }
   | { type: 'loaded'; info: MediaInfo; previewPath: string }
   | { type: 'thumbsReady'; thumbs: string[] }
+  /** The original would not play after all: a preview copy is being made (on), or could not be made (off). */
+  | { type: 'preparingPreview'; on: boolean }
   /** The original would not play after all: the preview copy made in its place. */
   | { type: 'previewReady'; previewPath: string }
   | { type: 'failed'; message: string }
@@ -49,7 +54,25 @@ function setEnd(s: Trim, t: number): Trim {
   return { ...s, end: clampEnd(t, s.start, s.info.durationS), lastHandle: 'end' };
 }
 
+/** Background preview work, which goes on during a save and on Saved too. */
+function previewWork(s: Trim, a: Action): Trim | null {
+  switch (a.type) {
+    case 'thumbsReady': return { ...s, thumbs: a.thumbs };
+    case 'preparingPreview': {
+      const { preparing: _preparing, ...rest } = s;
+      return a.on ? { ...rest, preparing: true } : rest;
+    }
+    case 'previewReady': {
+      const { preparing: _preparing, ...rest } = s;
+      return { ...rest, previewPath: a.previewPath };
+    }
+    default: return null;
+  }
+}
+
 function reduceTrim(s: Trim, a: Action): Trim | AppState {
+  const bg = previewWork(s, a);
+  if (bg) return bg;
   // While a save runs only its own progress and outcome change the state.
   if (s.saving) {
     switch (a.type) {
@@ -57,19 +80,16 @@ function reduceTrim(s: Trim, a: Action): Trim | AppState {
       case 'saveDone': return { kind: 'saved', outPath: a.outPath, bytes: a.bytes, back: idle(s) };
       case 'saveFailed': return { ...idle(s), error: a.message };
       case 'cancelSave': return idle(s);
-      case 'thumbsReady': return { ...s, thumbs: a.thumbs };
-      case 'previewReady': return { ...s, previewPath: a.previewPath };
       case 'reset': return { kind: 'empty' };
       default: return s;
     }
   }
   switch (a.type) {
-    case 'thumbsReady': return { ...s, thumbs: a.thumbs };
-    case 'previewReady': return { ...s, previewPath: a.previewPath };
     case 'setStart': return setStart(s, a.t);
     case 'setEnd': return setEnd(s, a.t);
     case 'nudge': return s.lastHandle === 'start' ? setStart(s, s.start + a.deltaS) : setEnd(s, s.end + a.deltaS);
-    case 'toggleSound': return { ...s, sound: !s.sound };
+    // A clip with no audio track has no sound to turn on.
+    case 'toggleSound': return s.info.audio.length > 0 ? { ...s, sound: !s.sound } : s;
     case 'saveStarted': return { ...idle(s), saving: { mode: a.mode, progress: 0 } };
     case 'open': return { kind: 'loading', path: a.path };
     case 'reset': return { kind: 'empty' };
@@ -86,7 +106,7 @@ export function reduce(state: AppState, action: Action): AppState {
         case 'loaded':
           return {
             kind: 'trim', info: action.info, previewPath: action.previewPath, thumbs: [],
-            start: 0, end: action.info.durationS, sound: true, lastHandle: 'start',
+            start: 0, end: action.info.durationS, sound: action.info.audio.length > 0, lastHandle: 'start',
           };
         case 'failed': return { kind: 'empty', error: action.message };
         case 'open': return { kind: 'loading', path: action.path };
@@ -95,15 +115,16 @@ export function reduce(state: AppState, action: Action): AppState {
       }
     case 'trim':
       return reduceTrim(state, action);
-    case 'saved':
+    case 'saved': {
+      const back = previewWork(state.back, action);
+      if (back) return { ...state, back };
       switch (action.type) {
         case 'back': return state.back;
         case 'open': return { kind: 'loading', path: action.path };
         case 'reset': return { kind: 'empty' };
-        case 'thumbsReady': return { ...state, back: { ...state.back, thumbs: action.thumbs } };
-        case 'previewReady': return { ...state, back: { ...state.back, previewPath: action.previewPath } };
         default: return state;
       }
+    }
   }
 }
 
