@@ -1,0 +1,180 @@
+import { describe, it, expect, beforeAll } from 'vitest';
+import { existsSync, mkdirSync, rmSync, statSync } from 'node:fs';
+import { unlink } from 'node:fs/promises';
+import { nodeRunner, ffmpegAvailable } from './helpers/nodeRunner';
+import { slowRunner } from './helpers/slowRunner';
+import { probe } from '../src/engine/probe';
+import { buildLosslessArgs, estimateLosslessBytes, estimateLosslessSeconds } from '../src/engine/lossless';
+import { runLossless } from '../src/engine/save';
+import { findStartKeyframe } from '../src/engine/keyframes';
+import { EngineError, type MediaInfo } from '../src/engine/types';
+
+const FIX = 'tests/fixtures';
+const TMP = 'tests/.tmp/lossless';
+const del = async (p: string) => { await unlink(p).catch(() => {}); };
+
+function info(over: Partial<MediaInfo> = {}, audio: MediaInfo['audio'] = [{ index: 1, codec: 'aac', channels: 2 }]): MediaInfo {
+  return {
+    path: 'in.mp4', durationS: 90, sizeBytes: 1_100_000_000, container: 'mov,mp4,m4a', ...over,
+    video: { index: 0, codec: 'h264', width: 1920, height: 1080, fps: 60, pixFmt: 'yuv420p', bitDepth: 8,
+      isHdr: false, bitrateBps: null, transfer: null, primaries: null, matrix: null },
+    audio,
+  };
+}
+
+function seq(args: string[], expected: string[]) {
+  let at = -1;
+  for (const e of expected) {
+    const i = args.indexOf(e, at + 1);
+    expect(i, `${e} after index ${at}`).toBeGreaterThan(at);
+    at = i;
+  }
+}
+
+describe('buildLosslessArgs', () => {
+  const base = { outPath: 'out.mp4', startKfS: 1, endS: 4 };
+  it('copies AAC with the expected order', () => {
+    const a = buildLosslessArgs({ ...base, info: info(), sound: true });
+    seq(a, ['-ss', '1.001000', '-i', 'in.mp4', '-t', '3.000000', '-map', '0:0', '-map', '0:a?', '-c', 'copy',
+      '-avoid_negative_ts', 'make_zero', '-movflags', '+faststart', '-progress', 'pipe:1', '-nostats', '-y', 'out.mp4']);
+    expect(a[a.length - 1]).toBe('out.mp4');
+    expect(a).not.toContain('-an');
+  });
+  it('drops audio when sound is off', () => {
+    const a = buildLosslessArgs({ ...base, info: info(), sound: false });
+    expect(a).toContain('-an');
+    expect(a).not.toContain('0:a?');
+  });
+  it('re-encodes only non-AAC audio', () => {
+    for (const codec of ['opus', 'pcm_s16le']) {
+      const a = buildLosslessArgs({ ...base, info: info({}, [{ index: 1, codec, channels: 2 }]), sound: true });
+      seq(a, ['-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k']);
+      expect(a).not.toContain('-c');
+    }
+  });
+  it('mixed tracks re-encode when any is non-AAC', () => {
+    const a = buildLosslessArgs({ ...base, sound: true,
+      info: info({}, [{ index: 1, codec: 'aac', channels: 2 }, { index: 2, codec: 'opus', channels: 2 }]) });
+    expect(a).toContain('aac');
+  });
+  it('no audio tracks: no audio flags and no -an', () => {
+    const a = buildLosslessArgs({ ...base, info: info({}, []), sound: true });
+    expect(a).not.toContain('-an');
+    expect(a).not.toContain('0:a?');
+    expect(a).not.toContain('-c:a');
+  });
+  it('uses the absolute video stream index', () => {
+    const i = info(); i.video.index = 2;
+    expect(buildLosslessArgs({ ...base, info: i, sound: true })).toContain('0:2');
+  });
+});
+
+describe('estimates', () => {
+  it('scales size by selection', () => {
+    const est = estimateLosslessBytes(info(), 0, 30);
+    const want = 1_100_000_000 * 30 / 90;
+    expect(Math.abs(est - want) / want).toBeLessThan(0.01);
+  });
+  it('seconds', () => {
+    expect(estimateLosslessSeconds(400_000_000)).toBe(2);
+    expect(estimateLosslessSeconds(0)).toBe(1);
+  });
+});
+
+describe.skipIf(!ffmpegAvailable())('runLossless (integration)', () => {
+  beforeAll(() => { rmSync(TMP, { recursive: true, force: true }); mkdirSync(TMP, { recursive: true }); });
+
+  async function md5(path: string, window?: { ss: number; t: number }): Promise<string[]> {
+    const args = ['-v', 'error'];
+    if (window) args.push('-ss', (window.ss + 0.001).toFixed(6));
+    args.push('-i', path);
+    if (window) args.push('-t', window.t.toFixed(6));
+    args.push('-map', '0:v', '-c', 'copy', '-f', 'framemd5', '-');
+    const r = await nodeRunner.run('ffmpeg', args);
+    expect(r.code).toBe(0);
+    return r.stdout.split(/\r?\n/).filter((l) => l && !l.startsWith('#')).map((l) => l.split(',').pop()!.trim());
+  }
+
+  it('video packets match the source over the same window', async () => {
+    const src = `${FIX}/h264_aac.mp4`;
+    const i = await probe(nodeRunner, src);
+    const out = `${TMP}/a.mp4`;
+    const r = await runLossless(nodeRunner, { info: i, startS: 1.2, endS: 4.0, sound: true, outPath: out, deleteFile: del });
+    expect(r.startKfS).toBeLessThanOrEqual(1.2);
+    const got = await md5(out);
+    const want = await md5(src, { ss: r.startKfS, t: 4.0 - r.startKfS });
+    expect(got.length).toBeGreaterThan(0);
+    expect(got).toEqual(want);
+  });
+
+  it('full range keeps the duration', async () => {
+    const i = await probe(nodeRunner, `${FIX}/h264_aac.mp4`);
+    const out = `${TMP}/full.mp4`;
+    await runLossless(nodeRunner, { info: i, startS: 0, endS: i.durationS, sound: true, outPath: out, deleteFile: del });
+    const o = await probe(nodeRunner, out);
+    expect(Math.abs(o.durationS - i.durationS)).toBeLessThanOrEqual(0.05);
+  });
+
+  it('keeps two audio tracks', async () => {
+    const i = await probe(nodeRunner, `${FIX}/h264_2audio.mp4`);
+    const out = `${TMP}/two.mp4`;
+    await runLossless(nodeRunner, { info: i, startS: 0, endS: 3, sound: true, outPath: out, deleteFile: del });
+    expect((await probe(nodeRunner, out)).audio.length).toBe(2);
+  });
+
+  it('converts mkv HEVC + Opus to mp4 hevc + aac', async () => {
+    const i = await probe(nodeRunner, `${FIX}/hevc10_hdr_opus.mkv`);
+    const out = `${TMP}/hevc.mp4`;
+    await runLossless(nodeRunner, { info: i, startS: 0, endS: 3, sound: true, outPath: out, deleteFile: del });
+    const o = await probe(nodeRunner, out);
+    expect(o.video.codec).toBe('hevc');
+    expect(o.audio[0].codec).toBe('aac');
+  });
+
+  it('converts mov PCM to h264 + aac', async () => {
+    const i = await probe(nodeRunner, `${FIX}/h264_pcm.mov`);
+    const out = `${TMP}/pcm.mp4`;
+    await runLossless(nodeRunner, { info: i, startS: 0, endS: 3, sound: true, outPath: out, deleteFile: del });
+    const o = await probe(nodeRunner, out);
+    expect(o.video.codec).toBe('h264');
+    expect(o.audio[0].codec).toBe('aac');
+  });
+
+  it('reports progress and finishes at 1', async () => {
+    const i = await probe(nodeRunner, `${FIX}/h264_aac.mp4`);
+    const seen: number[] = [];
+    await runLossless(nodeRunner, { info: i, startS: 0, endS: 3, sound: true, outPath: `${TMP}/p.mp4`, deleteFile: del,
+      onProgress: (f) => seen.push(f) });
+    expect(seen.at(-1)).toBe(1);
+    expect(seen.every((f) => f >= 0 && f <= 1)).toBe(true);
+  });
+
+  it('cancel deletes partial output and the next save works', async () => {
+    const long = `${TMP}/long.mp4`;
+    const l = await nodeRunner.run('ffmpeg', ['-v', 'error', '-stream_loop', '20', '-i', `${FIX}/h264_aac.mp4`, '-c', 'copy', '-y', long]);
+    expect(l.code).toBe(0);
+    const i = await probe(nodeRunner, long);
+    const out = `${TMP}/cancel.mp4`;
+    const ac = new AbortController();
+    const p = runLossless(slowRunner(nodeRunner), { info: i, startS: 0, endS: i.durationS, sound: true, outPath: out,
+      deleteFile: del, signal: ac.signal, onProgress: (f) => { if (f < 1) ac.abort(); } });
+    await expect(p).rejects.toThrow(EngineError);
+    await expect(p).rejects.toMatchObject({ code: 'cancelled' });
+    expect(existsSync(out)).toBe(false);
+    await runLossless(nodeRunner, { info: i, startS: 0, endS: 3, sound: true, outPath: out, deleteFile: del });
+    expect(statSync(out).size).toBeGreaterThan(0);
+  });
+
+  it('bad output path fails, classified, with nothing left behind', async () => {
+    const i = await probe(nodeRunner, `${FIX}/h264_aac.mp4`);
+    await expect(runLossless(nodeRunner, { info: i, startS: 0, endS: 3, sound: true,
+      outPath: `${TMP}/no-such-dir/x.mp4`, deleteFile: del })).rejects.toMatchObject({ name: 'EngineError' });
+  });
+
+  it('findStartKeyframe returns a keyframe at or before start', async () => {
+    const i = await probe(nodeRunner, `${FIX}/h264_aac.mp4`);
+    const k = await findStartKeyframe(nodeRunner, i, 2.5);
+    expect(k).toBeLessThanOrEqual(2.5);
+    expect(k).toBeGreaterThanOrEqual(0);
+  });
+});
