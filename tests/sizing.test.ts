@@ -26,6 +26,11 @@ describe('videoKbpsFor', () => {
 
 describe('estimateSmallSeconds', () => {
   it('30 s on nvenc', () => expect(estimateSmallSeconds(30, 'h264_nvenc')).toBe(25));
+  it('never claims unmeasured QSV is faster than measured NVENC', () => {
+    for (const d of [10, 30, 120, 600]) {
+      expect(estimateSmallSeconds(d, 'h264_qsv')).toBeGreaterThanOrEqual(estimateSmallSeconds(d, 'h264_nvenc'));
+    }
+  });
 });
 
 describe('planSmall', () => {
@@ -65,5 +70,41 @@ describe('planSmall', () => {
         expect(okPlan(info(w, h, 60), d).width % 2).toBe(0);
       }
     }
+  });
+});
+
+describe('planSmall edge cases', () => {
+  it('sound off: too long returns ok:false with the largest fitting length', () => {
+    const r = planSmall(owner, 100_000, false);
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.maxDurationS).toBeGreaterThan(260); // more video budget than with sound
+    expect(planSmall(owner, r.maxDurationS, false).ok).toBe(true);
+    expect(planSmall(owner, r.maxDurationS + 1, false).ok).toBe(false);
+  });
+  it('returns maxDurationS 0 when even 1 s cannot meet the floor (sound off would otherwise scan forever)', () => {
+    const huge = info(900_000, 1080, 60); // 720p step is 600000 px wide
+    expect(planSmall(huge, 30, false)).toEqual({ ok: false, maxDurationS: 0 });
+    expect(planSmall(huge, 30, true)).toEqual({ ok: false, maxDurationS: 0 });
+  });
+  it('fps, height or width of 0 or NaN is unusable input, not a plan', () => {
+    for (const [w, h, f] of [[1920, 1080, 0], [1920, 0, 60], [0, 1080, 60], [1920, 1080, NaN], [1920, NaN, 60], [NaN, 1080, 60]]) {
+      expect(planSmall(info(w, h, f), 30, true), `${w}x${h}@${f}`).toEqual({ ok: false, maxDurationS: 0 });
+    }
+  });
+  it('merges identical ladder steps for a small source', () => {
+    const small = info(640, 360, 30); // every step becomes 360p30
+    expect(okPlan(small, 30)).toMatchObject({ width: 640, height: 360, fps: 30 });
+    const r = planSmall(small, 100_000, true);
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.maxDurationS).toBeGreaterThan(0);
+    expect(okPlan(small, r.maxDurationS)).toMatchObject({ width: 640, height: 360, fps: 30 });
+    expect(planSmall(small, r.maxDurationS + 1, true).ok).toBe(false);
+  });
+  it('a 1080p30 source skips the merged 1080p30 step straight to 720p30', () => {
+    const src = info(1920, 1080, 30);
+    expect(okPlan(src, 30)).toMatchObject({ height: 1080, fps: 30 });
+    expect(okPlan(src, 120)).toMatchObject({ width: 1280, height: 720, fps: 30 });
   });
 });

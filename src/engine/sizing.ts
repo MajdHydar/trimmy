@@ -25,12 +25,13 @@ const LADDER = [
 ];
 
 // Realtime speed multipliers. nvenc and amf measured on the owner's PC (30 s of a 3440x1440 120 fps clip,
-// including size-fit retries); qsv and mf are not measured.
+// including size-fit retries). qsv and mf are NOT measured: they get a conservative 1.0 (realtime), never
+// faster than the measured nvenc, so the "takes about" estimate errs long.
 const MULT: Record<H264Encoder, number> = {
   h264_nvenc: 1.5,
   h264_amf: 0.5,
-  h264_qsv: 2.5,
-  h264_mf: 1,
+  h264_qsv: 1, // unmeasured
+  h264_mf: 1, // unmeasured
 };
 
 function rawVideoKbps(durationS: number, sound: boolean, targetBytes: number): number {
@@ -76,6 +77,10 @@ export function planSmall(
   durationS: number,
   sound: boolean,
 ): { ok: true; plan: SmallPlan } | { ok: false; maxDurationS: number } {
+  // A probe without usable dimensions or frame rate cannot be planned for (it would divide by zero or NaN).
+  const { width, height, fps } = info.video;
+  if (![width, height, fps].every((n) => Number.isFinite(n) && n > 0)) return { ok: false, maxDurationS: 0 };
+
   const ladder = steps(info);
   const kbps = videoKbpsFor(durationS, sound);
   const audioKbps = sound ? SMALL.audioKbps : null;
@@ -89,11 +94,11 @@ export function planSmall(
   const last = ladder[ladder.length - 1];
   if (meetsFloor(durationS, sound, last)) return { ok: true, plan: make(last) };
 
-  // Largest whole second at which the last step still meets the floor.
-  let maxDurationS = 0;
-  for (let d = 1; rawVideoKbps(d, sound, SMALL.targetBytes) > 0; d++) {
-    if (meetsFloor(d, sound, last)) maxDurationS = d;
-    else if (maxDurationS > 0) break;
-  }
+  // Largest whole second at which the last step still meets the floor. The floor test only gets harder as
+  // the length grows, so the answer is below durationS (which just failed), and if 1 s already fails nothing
+  // fits: return 0 rather than scan on (with sound off the old scan never ended).
+  if (!meetsFloor(1, sound, last)) return { ok: false, maxDurationS: 0 };
+  let maxDurationS = 1;
+  while (maxDurationS + 1 < durationS && meetsFloor(maxDurationS + 1, sound, last)) maxDurationS++;
   return { ok: false, maxDurationS };
 }
