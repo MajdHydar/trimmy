@@ -2,8 +2,8 @@ import { failureFromStderr } from './probe';
 import { findStartKeyframe } from './keyframes';
 import { buildLosslessArgs } from './lossless';
 import { parseProgress } from './progress';
-import { buildSmallArgs } from './small';
-import { planSmall, SMALL, type SmallPlan } from './sizing';
+import { buildSmallArgs, canHwDecode } from './small';
+import { FIRST_PASS, planSmall, SMALL, type SmallPlan } from './sizing';
 import type { H264Encoder } from './encoders';
 import { EngineError, type MediaInfo, type ProcessRunner } from './types';
 
@@ -69,10 +69,13 @@ export async function runSmall(
   if (!planned.ok) return fail(new EngineError('failed', 'selection too long for a small save'));
 
   const MAX_RETRIES = 2;
-  let plan = planned.plan;
+  let plan: SmallPlan = { ...planned.plan, videoKbps: Math.floor(planned.plan.videoKbps * FIRST_PASS[p.encoder]) };
+  // GPU decode is tried first where it applies; once it fails it stays off for the rest of this save.
+  let hwDecode = canHwDecode(p.info, p.encoder);
   for (let attempt = 0; ; attempt++) {
-    const args = buildSmallArgs({ info: p.info, outPath: p.outPath, startS: p.startS, endS: p.endS, plan, encoder: p.encoder, sound });
-    const r = await runner.run('ffmpeg', args, {
+    const encode = (hw: boolean) => runner.run('ffmpeg', buildSmallArgs({
+      info: p.info, outPath: p.outPath, startS: p.startS, endS: p.endS, plan, encoder: p.encoder, sound, hwDecode: hw,
+    }), {
       signal: p.signal,
       onStdoutLine: (line) => {
         const f = parseProgress(line, durationS);
@@ -80,6 +83,13 @@ export async function runSmall(
         p.onProgress?.(attempt === 0 ? f * 0.8 : 0.8 + f * 0.2);
       },
     });
+    let r = await encode(hwDecode);
+    if (hwDecode && r.code !== 0 && !p.signal?.aborted) {
+      // The GPU could not decode this source (codec, profile or driver): the same pass in software. Its -y
+      // overwrites whatever the failed run left.
+      hwDecode = false;
+      r = await encode(false);
+    }
     if (p.signal?.aborted) return fail(new EngineError('cancelled'));
     if (r.code !== 0) return fail(failureFromStderr(r.stderr));
     let bytes: number;

@@ -48,7 +48,7 @@ describe('save button lines', () => {
   it('small line names the planned resolution, fps and time', () => {
     expect(smallLine(info, 12.25, 41.65, true, 'h264_nvenc')).toEqual({
       enabled: true,
-      text: 'Under 20 MB at 1080p, 60 fps. Easy to send in any chat. Takes about 25 seconds.',
+      text: 'Under 20 MB at 1080p, 60 fps. Easy to send in any chat. Takes about 10 seconds.',
     });
   });
 

@@ -5,10 +5,10 @@ import { nodeRunner, ffmpegAvailable } from './helpers/nodeRunner';
 import { slowRunner } from './helpers/slowRunner';
 import { probe } from '../src/engine/probe';
 import { toneMapFilter } from '../src/engine/hdr';
-import { buildSmallArgs } from '../src/engine/small';
+import { buildSmallArgs, canHwDecode } from '../src/engine/small';
 import { runSmall } from '../src/engine/save';
 import { detectEncoder, type H264Encoder } from '../src/engine/encoders';
-import type { SmallPlan } from '../src/engine/sizing';
+import { FIRST_PASS, planSmall, type SmallPlan } from '../src/engine/sizing';
 import { EngineError, type MediaInfo, type ProcessRunner } from '../src/engine/types';
 
 const FIX = 'tests/fixtures';
@@ -58,13 +58,14 @@ describe('buildSmallArgs', () => {
       '-map', '0:a:0', '-c:a', 'aac', '-b:a', '128k', '-ac', '2',
       '-movflags', '+faststart', '-progress', 'pipe:1', '-nostats', '-y', 'out.mp4']);
     expect(a[a.length - 1]).toBe('out.mp4');
-    expect(after(a, '-vf')).toBe('scale=1920:1080:flags=lanczos,fps=60,format=yuv420p');
+    expect(after(a, '-vf')).toBe('fps=60,scale=1920:1080:flags=lanczos,format=yuv420p');
+    expect(a).not.toContain('-hwaccel');
     expect(a).not.toContain('-filter_complex');
     expect(a).not.toContain('-an');
   });
   it('prepends the tone-map for HDR', () => {
     const a = buildSmallArgs({ ...base, info: info(undefined, 'pq') });
-    expect(after(a, '-vf')).toBe(`${toneMapFilter(info(undefined, 'pq'))},scale=1920:1080:flags=lanczos,fps=60,format=yuv420p`);
+    expect(after(a, '-vf')).toBe(`fps=60,${toneMapFilter(info(undefined, 'pq'))},scale=1920:1080:flags=lanczos,format=yuv420p`);
   });
   it('uses the absolute video index', () => {
     const i = info(); i.video.index = 2;
@@ -72,7 +73,7 @@ describe('buildSmallArgs', () => {
   });
   it('encoder flags', () => {
     const f = (encoder: H264Encoder) => buildSmallArgs({ ...base, encoder, info: info() }).join(' ');
-    expect(f('h264_nvenc')).toContain('-preset p5 -tune hq -rc vbr -multipass fullres -profile:v high');
+    expect(f('h264_nvenc')).toContain('-preset p4 -tune hq -rc vbr -multipass fullres -profile:v high');
     expect(f('h264_amf')).toContain('-quality quality -rc vbr_peak -profile:v high');
     expect(f('h264_qsv')).toContain('-preset slower -profile:v high');
     expect(f('h264_mf')).toContain('-rate_control u_vbr -profile:v 100');
@@ -82,6 +83,32 @@ describe('buildSmallArgs', () => {
     expect(after(a, '-filter_complex')).toContain('[0:a:0][0:a:1]amix=inputs=2:duration=longest:normalize=0[a]');
     expect(a).toContain('[a]');
     expect(a).not.toContain('0:a:0');
+  });
+  it('hwDecode with NVENC decodes and scales on the GPU', () => {
+    const a = buildSmallArgs({ ...base, info: info(), hwDecode: true });
+    seq(a, ['-hwaccel', 'cuda', '-hwaccel_output_format', 'cuda', '-ss', '2.000000', '-i', 'in.mp4', '-vf', '-c:v', 'h264_nvenc']);
+    expect(a.slice(0, 4)).toEqual(['-hwaccel', 'cuda', '-hwaccel_output_format', 'cuda']);
+    expect(after(a, '-vf')).toBe('fps=60,scale_cuda=1920:1080:interp_algo=lanczos:format=yuv420p');
+  });
+  it('hwDecode is ignored for HDR (software tone-map) and for encoders other than NVENC', () => {
+    const hdr = buildSmallArgs({ ...base, info: info(undefined, 'pq'), hwDecode: true });
+    expect(hdr).not.toContain('-hwaccel');
+    expect(after(hdr, '-vf')).toContain('zscale=');
+    for (const encoder of ['h264_amf', 'h264_qsv', 'h264_mf'] as H264Encoder[]) {
+      const a = buildSmallArgs({ ...base, encoder, info: info(), hwDecode: true });
+      expect(a).not.toContain('-hwaccel');
+      expect(after(a, '-vf')).toBe('fps=60,scale=1920:1080:flags=lanczos,format=yuv420p');
+    }
+  });
+  it('canHwDecode: NVENC with 8-bit 4:2:0 SDR only', () => {
+    expect(canHwDecode(info(), 'h264_nvenc')).toBe(true);
+    expect(canHwDecode(info(undefined, 'hlg'), 'h264_nvenc')).toBe(false);
+    expect(canHwDecode(info(), 'h264_amf')).toBe(false);
+    for (const pixFmt of ['yuvj420p', 'yuv420p10le', 'yuv422p', 'yuv444p']) {
+      const i = info(); i.video.pixFmt = pixFmt;
+      expect(canHwDecode(i, 'h264_nvenc'), pixFmt).toBe(false);
+      expect(buildSmallArgs({ ...base, info: i, hwDecode: true })).not.toContain('-hwaccel');
+    }
   });
   it('no audio or sound off gives -an', () => {
     expect(buildSmallArgs({ ...base, info: info([]) })).toContain('-an');
@@ -120,6 +147,34 @@ describe('runSmall fit loop (fake runner)', () => {
     expect(runs.length).toBe(3);
     expect(deleted.at(-1)).toBe('o.mp4@3');
   });
+  it('the first pass asks for the encoder share of the budget; NVENC decodes on the GPU', async () => {
+    for (const encoder of ['h264_nvenc', 'h264_amf', 'h264_qsv', 'h264_mf'] as H264Encoder[]) {
+      const { runner, runs, p } = fake([18e6]);
+      await runSmall(runner, { ...p, encoder });
+      const planned = planSmall(p.info, 30, true);
+      if (!planned.ok) throw new Error('plan');
+      expect(runs.length).toBe(1);
+      expect(after(runs[0], '-b:v')).toBe(`${Math.floor(planned.plan.videoKbps * FIRST_PASS[encoder])}k`);
+      expect(runs[0].includes('-hwaccel')).toBe(encoder === 'h264_nvenc');
+    }
+  });
+  it('a GPU decode failure re-runs the same pass in software, and later attempts stay in software', async () => {
+    const runs: string[][] = [];
+    const deleted: string[] = [];
+    const runner: ProcessRunner = { run: async (_b, args) => {
+      runs.push(args);
+      return args.includes('-hwaccel') ? { code: 1, stdout: '', stderr: 'Hardware is lacking required capabilities' } : { code: 0, stdout: '', stderr: '' };
+    } };
+    const sizes = [21e6, 18e6];
+    let n = 0;
+    const r = await runSmall(runner, { info: info(), startS: 0, endS: 30, sound: true, encoder: 'h264_nvenc', outPath: 'o.mp4',
+      getSize: async () => sizes[n++], deleteFile: async (f: string) => { deleted.push(`${f}@${runs.length}`); } });
+    expect(runs.map((a) => a.includes('-hwaccel'))).toEqual([true, false, false]);
+    expect(after(runs[1], '-b:v')).toBe(after(runs[0], '-b:v'));
+    expect(after(runs[1], '-vf')).toBe('fps=60,scale=1920:1080:flags=lanczos,format=yuv420p');
+    expect(deleted).toEqual(['o.mp4@2']);
+    expect(r.bytes).toBe(18e6);
+  });
   it('throws failed when the plan is not ok', async () => {
     const { runner, p } = fake([1]);
     await expect(runSmall(runner, { ...p, endS: 100000 })).rejects.toMatchObject({ code: 'failed' });
@@ -127,8 +182,12 @@ describe('runSmall fit loop (fake runner)', () => {
   it('classifies an ffmpeg failure and deletes', async () => {
     const { p, deleted } = fake([1]);
     const bad: ProcessRunner = { run: async () => ({ code: 1, stdout: '', stderr: 'No space left on device' }) };
-    await expect(runSmall(bad, p)).rejects.toMatchObject({ code: 'disk-full' });
+    const calls: string[][] = [];
+    const counting: ProcessRunner = { run: async (b, a, o) => { calls.push(a); return bad.run(b, a, o); } };
+    await expect(runSmall(counting, p)).rejects.toMatchObject({ code: 'disk-full' });
     expect(deleted.length).toBe(1);
+    // the GPU attempt failed first, then the software one
+    expect(calls.map((a) => a.includes('-hwaccel'))).toEqual([true, false]);
   });
 });
 
@@ -197,6 +256,35 @@ describe.skipIf(!ffmpegAvailable())('runSmall (integration)', () => {
       expect(o.video.isHdr).toBe(false);
     });
   }
+
+  it('NVENC: the GPU decode path runs without falling back, and a source the GPU cannot decode falls back to software', async (ctx) => {
+    if (encoder !== 'h264_nvenc') return ctx.skip();
+    const calls: { hw: boolean; code: number }[] = [];
+    const rec: ProcessRunner = { run: async (b, a, o) => {
+      const r = await nodeRunner.run(b, a, o);
+      if (b === 'ffmpeg') calls.push({ hw: a.includes('-hwaccel'), code: r.code });
+      return r;
+    } };
+    const i = await probe(nodeRunner, `${FIX}/h264_aac.mp4`);
+    await runSmall(rec, { info: i, startS: 0, endS: Math.min(3, i.durationS), sound: true, encoder, outPath: `${TMP}/gpu.mp4`,
+      getSize: async (f) => statSync(f).size, deleteFile: del });
+    expect(calls).toEqual([{ hw: true, code: 0 }]);
+
+    // FFV1 has no NVDEC decoder but is 8-bit 4:2:0, so the GPU path is tried: the CUDA run fails at once, the
+    // software run makes the file.
+    const ffv1 = `${TMP}/ffv1.mkv`;
+    const g = await nodeRunner.run('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=320x240:r=30:d=1',
+      '-c:v', 'ffv1', '-pix_fmt', 'yuv420p', '-y', ffv1]);
+    expect(g.code).toBe(0);
+    calls.length = 0;
+    const pi = await probe(nodeRunner, ffv1);
+    expect(canHwDecode(pi, encoder)).toBe(true);
+    const r = await runSmall(rec, { info: pi, startS: 0, endS: pi.durationS, sound: true, encoder, outPath: `${TMP}/ffv1.mp4`,
+      getSize: async (f) => statSync(f).size, deleteFile: del });
+    expect(calls.map((c) => c.hw)).toEqual([true, false]);
+    expect(calls[1].code).toBe(0);
+    expect((await probe(nodeRunner, r.outPath)).video.pixFmt).toBe('yuv420p');
+  });
 
   it('cancel deletes partial output', async (ctx) => {
     if (!encoder) return ctx.skip();

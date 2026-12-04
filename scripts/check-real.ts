@@ -10,6 +10,8 @@ import { estimateLosslessBytes, estimateLosslessSeconds } from '../src/engine/lo
 import { runLossless, runSmall } from '../src/engine/save';
 import { detectEncoder, type H264Encoder } from '../src/engine/encoders';
 import { outputPath } from '../src/engine/naming';
+import { estimateSmallSeconds } from '../src/engine/sizing';
+import type { ProcessRunner } from '../src/engine/types';
 
 const ROOT = process.env.TRIMMY_REAL_CLIPS ?? path.join(os.homedir(), 'Videos', 'NVIDIA', 'Apex Legends');
 const TMP = path.resolve('tests', '.tmp', 'real');
@@ -55,15 +57,32 @@ async function small() {
   for (const encoder of encoders) {
     const outPath = path.join(TMP, `small-${encoder}.mp4`);
     await unlink(outPath).catch(() => {});
+    // One entry per ffmpeg pass, so size-fit retries and a GPU-decode fallback show up in the report.
+    const passes: { s: number; kbps: string; gpuDecode: boolean; code: number }[] = [];
+    const runner: ProcessRunner = {
+      async run(bin, args, opts) {
+        const t = performance.now();
+        const r = await nodeRunner.run(bin, args, opts);
+        if (bin === 'ffmpeg') {
+          passes.push({ s: +((performance.now() - t) / 1000).toFixed(2), kbps: args[args.indexOf('-b:v') + 1],
+            gpuDecode: args.includes('-hwaccel'), code: r.code });
+        }
+        return r;
+      },
+    };
     const t0 = performance.now();
     try {
-      const r = await runSmall(nodeRunner, { info, startS, endS, sound: true, encoder, outPath,
+      const r = await runSmall(runner, { info, startS, endS, sound: true, encoder, outPath,
         getSize: async (p) => statSync(p).size, deleteFile: (p) => unlink(p).catch(() => {}) });
       const wall = (performance.now() - t0) / 1000;
       console.log(JSON.stringify({ encoder, wallS: +wall.toFixed(2), realtimeX: +((endS - startS) / wall).toFixed(2),
-        bytes: r.bytes, plan: r.plan }, null, 2));
+        bytes: r.bytes, retries: passes.filter((x) => x.code === 0).length - 1,
+        estSeconds: estimateSmallSeconds(endS - startS, encoder), plan: r.plan, passes }, null, 2));
     } catch (e) {
-      console.log(JSON.stringify({ encoder, error: String(e instanceof Error ? e.message : e) }, null, 2));
+      console.log(JSON.stringify({ encoder, error: String(e instanceof Error ? e.message : e), passes }, null, 2));
+    } finally {
+      // TRIMMY_KEEP_OUTPUT=1 keeps the files (e.g. for an SSIM check); otherwise nothing is left behind.
+      if (!process.env.TRIMMY_KEEP_OUTPUT) await unlink(outPath).catch(() => {});
     }
   }
 }

@@ -24,12 +24,28 @@ const LADDER = [
   { h: 720, fps: 30 },
 ];
 
-// Realtime speed multipliers. nvenc and amf measured on the owner's PC (30 s of a 3440x1440 120 fps clip,
-// including size-fit retries). qsv and mf are NOT measured: they get a conservative 1.0 (realtime), never
-// faster than the measured nvenc, so the "takes about" estimate errs long.
+// Realtime speed multipliers, measured end to end through runSmall on the owner's PC (RTX 5080 + AMD iGPU,
+// ffmpeg 8.1.1): 30 s selections of eight 3440x1440 H.264 clips (seven ~120 fps, one 60 fps) from eight games.
+// nvenc decodes and scales on the GPU and took 4.9-5.5 s (5.5-6.1x realtime) with no size-fit retry; 5 errs a
+// little long. amf is encoder-bound on the iGPU and took 16.9-17.2 s (1.75-1.78x). qsv and mf are NOT measured:
+// they get a conservative 1.0 (realtime), never faster than the measured nvenc, so the "takes about" estimate
+// errs long.
 const MULT: Record<H264Encoder, number> = {
-  h264_nvenc: 1.5,
-  h264_amf: 0.5,
+  h264_nvenc: 5,
+  h264_amf: 1.75,
+  h264_qsv: 1, // unmeasured
+  h264_mf: 1, // unmeasured
+};
+
+// The first pass asks for a little less than the budget because these encoders overshoot their VBR target on
+// detailed game footage, and every retry costs a whole extra encode. Measured on the same eight clips (30 s, sound
+// on, 19,000,000-byte target): on the Apex clip nvenc at 1.0 wrote 19.99 MB and amf 21.19 MB, so both needed
+// retries (amf two). At 0.95 nvenc landed all eight at 16.3-17.6 MB and at 0.85 amf landed all eight at
+// 16.3-18.9 MB, each in one pass. The fit loop still catches anything that overshoots. qsv and mf are not
+// measured and start at the full budget.
+export const FIRST_PASS: Record<H264Encoder, number> = {
+  h264_nvenc: 0.95,
+  h264_amf: 0.85,
   h264_qsv: 1, // unmeasured
   h264_mf: 1, // unmeasured
 };

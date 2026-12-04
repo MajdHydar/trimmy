@@ -25,7 +25,8 @@ describe('videoKbpsFor', () => {
 });
 
 describe('estimateSmallSeconds', () => {
-  it('30 s on nvenc', () => expect(estimateSmallSeconds(30, 'h264_nvenc')).toBe(25));
+  it('30 s on nvenc', () => expect(estimateSmallSeconds(30, 'h264_nvenc')).toBe(10));
+  it('30 s on amf', () => expect(estimateSmallSeconds(30, 'h264_amf')).toBe(20));
   it('never claims unmeasured QSV is faster than measured NVENC', () => {
     for (const d of [10, 30, 120, 600]) {
       expect(estimateSmallSeconds(d, 'h264_qsv')).toBeGreaterThanOrEqual(estimateSmallSeconds(d, 'h264_nvenc'));
