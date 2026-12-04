@@ -86,6 +86,14 @@ Three states in one window. They match the mockup.
     and also suits WhatsApp.
 - While saving, the pressed button becomes a progress bar with a Cancel
   link. The rest of the screen is disabled.
+  Until the save reports its first progress, the card's title reads
+  "Starting…" and the empty bar pulses gently (no pulse when Windows
+  animation effects are off),
+  so a slow start never looks frozen at 0%. On NVENC the slow start was the
+  graphics driver compiling the GPU scaler the first time an ffmpeg build
+  uses it (about 7 s on the RTX 5080); Trimmy now runs one frame through
+  that scaler in the background at every launch, so the first save starts
+  in about 0.6 s. (changed after build verification, 2026-12-04)
 - **Clean-cut-point note**: the full-quality start has to fall on a keyframe
   (see 4.1). If that moves the start more than 0.5 s earlier than the
   handle, the full-quality button's line says so, e.g. "Starts 2.1 s earlier
@@ -142,8 +150,17 @@ Three states in one window. They match the mockup.
   start handle, and the end is the end handle.
 - Audio: if it's AAC, copy it. If it's something MP4 doesn't handle well
   (PCM, FLAC, Opus, and so on), convert **only the audio** to AAC 192 kb/s.
-  All audio tracks are kept.
+  All audio tracks are kept. A mono track is converted at 128 kb/s instead,
+  which sounds the same at two thirds of the size. (changed after build
+  verification, 2026-12-04)
 - MKV/MOV input becomes MP4 output (rewrapped, not re-encoded).
+- HEVC video is tagged `hvc1` in the MP4, not the muxer's default `hev1`,
+  so Apple players, iOS and WhatsApp play it. The packets are unchanged.
+  (changed after build verification, 2026-12-04)
+- The "About N MB" estimate is the selection's share of the source file,
+  plus, for each audio track that is converted, the AAC bitrate minus the
+  source track's own (64 kb/s per channel is assumed when the container
+  doesn't say, as in MKV). (changed after build verification, 2026-12-04)
 - Sound off: drop all audio.
 - Reference command (the builder may refine it):
   `ffmpeg -ss <kf> -i in -t <dur> -map 0:v:0 -map 0:a? -c copy -avoid_negative_ts make_zero -movflags +faststart out.mp4`
@@ -171,6 +188,18 @@ Three states in one window. They match the mockup.
   VBR plus maxrate, check the result, and re-encode at
   `bitrate × target/actual × 0.97` if it's over. At most two retries, after
   which show an error rather than ship an oversize file.
+- **Never bigger than it needs to be**: the video bitrate is also capped at
+  the source's own video bitrate (the whole file's average when the
+  container doesn't give the stream's, as in MKV), at 0.2 bits per pixel at
+  the output size, and at 20 Mb/s. The resolution and frame-rate steps are
+  still chosen from the 19 MB budget alone, so a low-bitrate 1080p60 clip
+  stays 1080p60. Before this, a 6 s 640×360 clip at 0.44 Mb/s came out as a
+  3.5 MB file, ten times the source. A selection that is already small and
+  already H.264 + AAC is still re-encoded (now at the capped bitrate), not
+  copied: copying would have to check profile, pixel format, audio channels
+  and track count, would move the start to a keyframe, and would make the
+  button's "at 1080p, 60 fps" line depend on the source. One path is simpler
+  and predictable. (changed after build verification, 2026-12-04)
 - Multiple audio tracks (e.g. game + mic) are **mixed into one**, because
   Discord and WhatsApp play only the first track.
 - HDR/10-bit input is **tone-mapped to SDR**, not just converted to 8-bit,
@@ -191,7 +220,9 @@ Decided parts:
   local asset protocol. If the codec check fails (HEVC without the
   extension, unusual MKV), ffmpeg makes a fast low-resolution H.264 preview
   copy in a temp folder, with "Preparing preview…" shown. Exports always
-  use the original file.
+  use the original file. The copy is at most 540 lines high and never
+  larger than the source (a 640×360 clip stays 640×360). (changed after
+  build verification, 2026-12-04)
 - **Temp files** (changed after build verification, 2026-12-04): the
   preview copy and thumbnails live in `%TEMP%\Trimmy\<id>`, one folder per
   source file. Closing a clip deletes its files. A few seconds after

@@ -4,7 +4,11 @@ export interface ProcessRunner {
   run(bin: 'ffmpeg' | 'ffprobe', args: string[], opts?: RunOptions): Promise<RunResult>;
 }
 
-export interface AudioTrack { index: number; codec: string; channels: number }
+export interface AudioTrack {
+  index: number; codec: string; channels: number;
+  /** The stream's own bitrate in b/s, when the container says (Matroska usually does not). */
+  bitrateBps?: number | null;
+}
 
 export interface MediaInfo {
   path: string;

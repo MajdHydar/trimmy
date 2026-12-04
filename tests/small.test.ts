@@ -175,6 +175,30 @@ describe('runSmall fit loop (fake runner)', () => {
     expect(deleted).toEqual(['o.mp4@2']);
     expect(r.bytes).toBe(18e6);
   });
+  it('a low-bitrate source is encoded at most at its own bitrate (args pinned)', async () => {
+    const { runner, runs, p } = fake([150_000]);
+    const i = info([]);
+    Object.assign(i.video, { width: 640, height: 360, fps: 60, bitrateBps: 442_646 });
+    await runSmall(runner, { ...p, info: i, startS: 0, endS: 3, sound: false });
+    expect(runs).toHaveLength(1);
+    // 442 kb/s source cap x the NVENC first-pass share 0.95 = 419k (the budget alone was 19000k).
+    seq(runs[0], ['-b:v', '419k', '-maxrate', '628k', '-bufsize', '838k', '-g', '120']);
+    expect(after(runs[0], '-vf')).toBe('fps=60,scale_cuda=640:360:interp_algo=lanczos:format=yuv420p');
+    expect(runs[0]).toContain('-an');
+  });
+  it('reports progress only once ffmpeg has written output: never 0, so the UI can say it is starting', async () => {
+    const lines = ['frame=0', 'out_time_us=N/A', 'progress=continue', 'out_time_us=0', 'progress=continue',
+      'out_time_us=15000000', 'progress=continue', 'out_time_us=30000000', 'progress=end'];
+    const runner: ProcessRunner = { run: async (_b, _a, o) => {
+      for (const l of lines) o?.onStdoutLine?.(l);
+      return { code: 0, stdout: '', stderr: '' };
+    } };
+    const seen: number[] = [];
+    const { p } = fake([18e6]);
+    await runSmall(runner, { ...p, onProgress: (f) => seen.push(f) });
+    expect(seen).toEqual([0.4, 0.8, 0.8, 1]);
+    expect(seen.every((f) => f > 0 && f <= 1)).toBe(true);
+  });
   it('throws failed when the plan is not ok', async () => {
     const { runner, p } = fake([1]);
     await expect(runSmall(runner, { ...p, endS: 100000 })).rejects.toMatchObject({ code: 'failed' });
@@ -311,6 +335,18 @@ describe.skipIf(!ffmpegAvailable())('runSmall (integration)', () => {
     expect(pr.stdout.trim()).toBe('High');
     expect(o.audio.length).toBe(1);
     expect(o.audio[0]).toMatchObject({ codec: 'aac', channels: 2 });
+  });
+
+  it('a small save of a small low-bitrate clip is no bigger than the source (it was 10x)', async (ctx) => {
+    if (!encoder) return ctx.skip();
+    const src = `${FIX}/h264_noaudio.mp4`;
+    const i = await probe(nodeRunner, src);
+    const r = await runSmall(nodeRunner, { info: i, startS: 0, endS: i.durationS, sound: true, encoder: encoder!,
+      outPath: `${TMP}/noaudio_small.mp4`, getSize: async (p) => statSync(p).size, deleteFile: del });
+    expect(r.plan.videoKbps).toBeLessThanOrEqual(Math.floor(i.video.bitrateBps! / 1000));
+    // Same length, so the file can only exceed the source by the encoder's rate-control slack on a 6 s clip (NVENC
+    // wrote 368,132 bytes against the source's 337,137, 1.09x; before the cap it wrote 3,499,284).
+    expect(r.bytes).toBeLessThanOrEqual(statSync(src).size * 1.3);
   });
 
   for (const name of ['hevc10_hdr_opus.mkv', 'hdr_untagged_primaries.mkv']) {

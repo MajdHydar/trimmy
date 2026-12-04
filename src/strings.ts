@@ -26,6 +26,8 @@ export const S = {
   secondsOne: '1 second',
   tooLong: 'Too long to fit in 20 MB. Keep it under {m:ss}.',
   noSmall: "This PC can't make smaller files.",
+  // Shown on the progress card until the save reports its first progress (ffmpeg and the GPU are still starting).
+  starting: 'Starting…',
 
   saved: 'Saved',
   savedFile: '{name}, {size}',

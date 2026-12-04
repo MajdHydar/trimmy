@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { cachedEncoder, type KeyValueStore } from '../src/app/encoderCache';
+import { cudaWarmupArgs } from '../src/engine/encoders';
 import type { ProcessRunner, RunResult } from '../src/engine/types';
 
 function memStore(init: Record<string, string> = {}): KeyValueStore & { data: Record<string, string> } {
@@ -65,6 +66,45 @@ describe('cachedEncoder', () => {
     const store = memStore({ [`enc:${VERSION}`]: 'libx264' });
     const r = runner((enc) => (enc === 'h264_mf' ? ok : fail));
     expect(await cachedEncoder(r, store)).toBe('h264_mf');
+  });
+
+  it('with NVENC, cached or detected, starts the CUDA scaler warm-up without waiting for it', async () => {
+    const warm = cudaWarmupArgs().join(' ');
+    const inits: Record<string, string>[] = [{}, { [`enc:${VERSION}`]: 'h264_nvenc' }];
+    for (const init of inits) {
+      const calls: string[] = [];
+      let release = () => {};
+      const r: ProcessRunner = {
+        async run(_bin, args) {
+          calls.push(args.join(' '));
+          if (args[0] === '-version') return { code: 0, stdout: `${VERSION}\r\n`, stderr: '' };
+          // The warm-up never finishes until released: cachedEncoder must answer anyway.
+          if (args.join(' ') === warm) return new Promise((res) => { release = () => res(ok); });
+          return ok;
+        },
+      };
+      expect(await cachedEncoder(r, memStore(init))).toBe('h264_nvenc');
+      expect(calls.filter((c) => c === warm)).toHaveLength(1);
+      release();
+    }
+  });
+
+  it('a warm-up that fails or throws changes nothing; other encoders get no warm-up', async () => {
+    const warm = cudaWarmupArgs().join(' ');
+    const throwing: ProcessRunner = {
+      async run(_bin, args) {
+        if (args[0] === '-version') return { code: 0, stdout: `${VERSION}\r\n`, stderr: '' };
+        if (args.join(' ') === warm) throw new Error('no CUDA');
+        return ok;
+      },
+    };
+    expect(await cachedEncoder(throwing, memStore())).toBe('h264_nvenc');
+    await new Promise((res) => setTimeout(res, 0)); // an unhandled rejection would fail the run
+
+    const seen: string[] = [];
+    const amf = runner((enc) => { seen.push(enc); return enc === 'h264_amf' ? ok : fail; });
+    expect(await cachedEncoder(amf, memStore())).toBe('h264_amf');
+    expect(seen).toEqual(['h264_nvenc', 'h264_amf']);
   });
 
   it('does not cache when ffmpeg -version gives no version line', async () => {

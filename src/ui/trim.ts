@@ -75,6 +75,8 @@ export interface TrimExtras {
 interface Slot {
   wrap: HTMLElement; button: HTMLButtonElement; sub: HTMLElement; note: HTMLElement;
   progress: HTMLElement; meter: HTMLElement; fill: HTMLElement; cancel: HTMLButtonElement;
+  /** The progress card's title: the button's title, or S.starting until the first progress arrives. */
+  head: HTMLElement; title: string; pulse: Animation | null;
 }
 
 const pct = (t: number, d: number) => `${(d > 0 ? (t / d) * 100 : 0).toFixed(4)}%`;
@@ -161,11 +163,34 @@ export class TrimView {
     }, fillEl);
     const cancel = h('button', { class: 'link', type: 'button' }, S.cancel);
     cancel.addEventListener('click', () => this.deps.cancelSave());
+    const head = h('span', { class: 't' }, title);
     const progress = h('div', { class: `save progress${accent ? ' accent' : ''}` },
-      h('span', { class: 'head' }, h('span', { class: 't' }, title), cancel), meter);
+      h('span', { class: 'head' }, head, cancel), meter);
     progress.hidden = true;
     const wrap = h('div', { class: 'slot' }, button, progress);
-    return { wrap, button, sub, note, progress, meter, fill: fillEl, cancel };
+    return { wrap, button, sub, note, progress, meter, fill: fillEl, cancel, head, title, pulse: null };
+  }
+
+  /**
+   * Until a save reports progress (the engine never reports 0) its card says "Starting…" and the empty meter
+   * pulses, so a slow start (the GPU compiling its code after a driver update, say) never looks frozen.
+   */
+  private showStarting(sl: Slot, starting: boolean): void {
+    sl.head.textContent = starting ? S.starting : sl.title;
+    if (starting) {
+      sl.meter.removeAttribute('aria-valuenow');
+      sl.meter.setAttribute('aria-valuetext', S.starting);
+    } else {
+      sl.meter.removeAttribute('aria-valuetext');
+    }
+    if (starting && !sl.pulse && typeof sl.meter.animate === 'function'
+      && !(typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches)) {
+      sl.pulse = sl.meter.animate([{ opacity: 1 }, { opacity: 0.35 }, { opacity: 1 }],
+        { duration: 1400, iterations: Infinity, easing: 'ease-in-out' });
+    } else if (!starting && sl.pulse) {
+      sl.pulse.cancel();
+      sl.pulse = null;
+    }
   }
 
   get info(): Trim['info'] {
@@ -368,9 +393,13 @@ export class TrimView {
       sl.progress.hidden = !active;
       sl.wrap.inert = mode !== undefined && !active;
       if (active && saving) {
+        const starting = !(saving.progress > 0);
         const p = Math.round(Math.min(1, Math.max(0, saving.progress)) * 100);
         sl.fill.style.width = `${p}%`;
-        sl.meter.setAttribute('aria-valuenow', String(p));
+        if (!starting) sl.meter.setAttribute('aria-valuenow', String(p));
+        this.showStarting(sl, starting);
+      } else {
+        this.showStarting(sl, false);
       }
     }
     for (const el of [this.videoBox, this.bar, this.times, this.row]) el.inert = mode !== undefined;
