@@ -4,6 +4,7 @@ import {
 } from './app/state';
 import { cachedEncoder } from './app/encoderCache';
 import { keyframePlan, ownedByAnother, type KeyframeTarget } from './app/session';
+import { REVEAL_CAP_MS, revealWhenReady } from './app/startup';
 import { DEFAULT_ACCENTS, loadAccents, loadMica } from './app/theme';
 import type { H264Encoder } from './engine/encoders';
 import { findStartKeyframe } from './engine/keyframes';
@@ -16,7 +17,8 @@ import { runLossless, runSmall } from './engine/save';
 import { EngineError, type EngineErrorCode } from './engine/types';
 import {
   accentColors, copyFileToClipboard, deleteFile, dirWritable, fileSize, fileUrl, launchFile, onFileDrop,
-  pathExists, pickSavePath, pickVideo, revealInFolder, setTitle, supportsMica, tempDir, type AccentColors,
+  claimCache, pathExists, pickSavePath, pickVideo, revealInFolder, setTitle, showWindow, supportsMica, tempDir,
+  type AccentColors,
 } from './platform/native';
 import { tauriRunner } from './platform/tauriRunner';
 import { fill, S } from './strings';
@@ -253,8 +255,9 @@ async function openFile(path: string): Promise<void> {
     const info = await probe(tauriRunner, path);
     if (!live()) return;
     const cacheSub = cacheId(path, info.sizeBytes);
-    // temp_dir only creates the folder; no file is written to it before the claim below.
-    const dir = await tempDir(cacheSub);
+    // claim_cache creates the folder and marks it in use by this Trimmy (so another Trimmy's start-up sweep of
+    // stale caches leaves it alone). No preview or thumbnail is written to it before this session claims it below.
+    const dir = await claimCache(cacheSub);
     if (!live()) return;
     // Claim the folder (key and dir together, so whoever ends this session can always tidy it) before anything is
     // written to it: from here on an earlier session's cleanup deletes nothing there, and ending this session
@@ -405,13 +408,20 @@ document.addEventListener('keydown', (e) => {
 // ---------- startup ----------
 
 async function start(): Promise<void> {
-  applyTheme();
-  dark.addEventListener('change', applyTheme);
-  render();
-
   // Neither rejects: a failure keeps the default accent and the opaque background.
-  void loadAccents(accentColors).then((a) => { accents = a; applyTheme(); });
-  void loadMica(supportsMica).then((m) => document.documentElement.classList.toggle('mica', m));
+  const themed = [
+    loadAccents(accentColors).then((a) => { accents = a; applyTheme(); }),
+    loadMica(supportsMica).then((m) => { document.documentElement.classList.toggle('mica', m); }),
+  ];
+  try {
+    applyTheme();
+    dark.addEventListener('change', applyTheme);
+    render();
+  } finally {
+    // The window starts hidden so no white frame shows first; show it now, even if the first render threw.
+    void revealWhenReady(themed, showWindow, REVEAL_CAP_MS);
+  }
+
   void encoderReady.then((enc) => { encoder = enc; render(); });
   // A drop opens the file from any screen, replacing the open clip, except while a save runs.
   void onFileDrop((path) => { if (dropOpens(state)) void openFile(path); });

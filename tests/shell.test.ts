@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { cacheId } from '../src/app/state';
 
 // Checks the Tauri shell files against the plan. The Rust side only compiles in CI,
 // so these guard the parts that can drift without a local Rust build.
@@ -29,6 +30,14 @@ describe('tauri.conf.json', () => {
     });
   });
 
+  it('creates the window hidden, so no white frame shows before the UI', () => {
+    // src/main.ts shows it after the first render; lib.rs shows it anyway if it is still hidden after 1.5 s.
+    expect(conf.app.windows[0].visible).toBe(false);
+    // A background colour would be painted opaque by the window layer under Mica; transparent already keeps
+    // WebView2's own background clear.
+    expect(conf.app.windows[0].backgroundColor).toBeUndefined();
+  });
+
   it('serves local files through the asset protocol under a strict CSP', () => {
     expect(conf.app.security.assetProtocol).toEqual({ enable: true, scope: ['**'] });
     expect(conf.app.security.csp).toBe(
@@ -43,9 +52,17 @@ describe('tauri.conf.json', () => {
     expect(conf.bundle.externalBin).toEqual(['binaries/ffmpeg', 'binaries/ffprobe']);
     // The shared FFmpeg build's DLLs go to the resource root, which on Windows is the folder
     // holding trimmy.exe and the sidecars, so ffmpeg.exe and ffprobe.exe find them.
-    expect(conf.bundle.resources).toEqual({ 'LICENSES/': 'LICENSES/', 'ffmpeg-dlls/*.dll': '' });
+    // Trimmy's own LICENSE goes there too, as in the portable zip, where THIRD-PARTY-NOTICES.txt says it is.
+    expect(conf.bundle.resources).toEqual({ 'LICENSES/': 'LICENSES/', '../LICENSE': 'LICENSE', 'ffmpeg-dlls/*.dll': '' });
     expect(conf.bundle.windows.nsis).toEqual({ installMode: 'currentUser', installerHooks: 'installer-hooks.nsh' });
     expect(conf.bundle.fileAssociations).toBeUndefined();
+  });
+
+  it('ships LICENSE beside trimmy.exe in the installer and the portable zip, where the notices say it is', () => {
+    // On Windows the resource root is the folder holding trimmy.exe.
+    expect(conf.bundle.resources['../LICENSE']).toBe('LICENSE');
+    expect(read('.github/workflows/build.yml')).toMatch(/^ {10}Copy-Item LICENSE \$stage\r?$/m);
+    expect(read('src-tauri/LICENSES/THIRD-PARTY-NOTICES.txt')).toContain('(see LICENSE beside trimmy.exe)');
   });
 });
 
@@ -62,6 +79,8 @@ describe('capabilities/default.json', () => {
     expect(cap.permissions).toEqual([
       'core:default',
       'core:window:allow-set-title',
+      'core:window:allow-show',
+      'core:window:allow-set-focus',
       'dialog:default',
       'opener:allow-reveal-item-in-dir',
       { identifier: 'shell:allow-spawn', allow: sidecars },
@@ -144,23 +163,49 @@ describe('ffmpeg pin', () => {
 });
 
 describe('native commands', () => {
-  const rs = read('src-tauri/src/native.rs');
+  const modules = { native: read('src-tauri/src/native.rs'), cache: read('src-tauri/src/cache.rs') };
   const lib = read('src-tauri/src/lib.rs');
   const ts = read('src/platform/native.ts');
-  const commands = [...rs.matchAll(/#\[tauri::command\]\s*pub fn (\w+)/g)].map((m) => m[1]);
+  const commands = Object.entries(modules).flatMap(([mod, rs]) =>
+    [...rs.matchAll(/#\[tauri::command\]\s*pub (?:async )?fn (\w+)/g)].map((m) => `${mod}::${m[1]}`));
 
   it('declares the planned commands', () => {
     expect(commands.sort()).toEqual([
-      'accent_colors', 'copy_file_to_clipboard', 'delete_file', 'dir_writable',
-      'file_size', 'launch_file', 'path_exists', 'supports_mica', 'temp_dir',
+      'cache::claim_cache',
+      'native::accent_colors', 'native::copy_file_to_clipboard', 'native::delete_file', 'native::dir_writable',
+      'native::file_size', 'native::launch_file', 'native::path_exists', 'native::supports_mica', 'native::temp_dir',
     ]);
   });
 
   it('registers every command and wraps it in TS', () => {
     for (const c of commands) {
-      expect(lib).toContain(`native::${c}`);
-      expect(ts).toMatch(new RegExp(`invoke<[^>]+>\\('${c}'`));
+      expect(lib).toContain(c);
+      expect(ts).toMatch(new RegExp(`invoke<[^>]+>\\('${c.split('::')[1]}'`));
     }
+  });
+
+  it('shows the hidden window after 1.5 s if the UI has not', () => {
+    expect(lib).toContain('const SHOW_FALLBACK: Duration = Duration::from_millis(1500);');
+    expect(lib).toMatch(/std::thread::sleep\(SHOW_FALLBACK\);\s*if let Some\(window\) = handle\.get_webview_window\("main"\)/);
+    expect(lib).toContain('if window.is_visible().ok() != Some(true) {');
+    expect(lib).toContain('let _ = window.show();');
+  });
+
+  it('sweeps stale clip caches after start-up and tidies its own on exit', () => {
+    expect(lib).toMatch(/std::thread::sleep\(SWEEP_DELAY\);\s*cache::sweep\(&cache::cache_root\(\)\);/);
+    expect(lib).toMatch(/if let tauri::RunEvent::Exit = event \{\s*cache::release_all\(&cache::cache_root\(\)\);/);
+    // Only the Trimmy temp folder, and only names cacheId makes (8 lowercase hex digits, src/app/state.ts).
+    expect(modules.cache).toContain('std::env::temp_dir().join("Trimmy")');
+    for (const [p, size] of [['C:\\a.mp4', 1], ["D:\\Videos\\A Gentlemen's \u0645\u0644\u0641\\clip.mp4", 1_100_000_000], ['', 0]] as const) {
+      expect(cacheId(p, size)).toMatch(/^[0-9a-f]{8}$/);
+    }
+    expect(modules.cache).toContain(
+      "name.len() == 8 && name.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))",
+    );
+    // The UI takes its cache folder through claim_cache, so it is held from the start.
+    const main = read('src/main.ts');
+    expect(main).toContain('const dir = await claimCache(cacheSub);');
+    expect(main).not.toContain('await tempDir(cacheSub);\n    if (!live()) return;');
   });
 
   it('never builds asset URLs by hand', () => {

@@ -1,7 +1,7 @@
 TRIMMY THIRD-PARTY NOTICES
 ==============================================================================
 
-Trimmy itself is released under the MIT License (see LICENSE). This file holds
+Trimmy itself is MIT-licensed (see LICENSE beside trimmy.exe). This file holds
 the copyright notices and licence texts of the third-party software that ships
 with Trimmy: FFmpeg, the libraries built into the FFmpeg DLLs, the Rust crates
 built into trimmy.exe, and the JavaScript packages in its user interface.
