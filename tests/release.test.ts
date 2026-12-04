@@ -218,6 +218,37 @@ describe('src-tauri/LICENSES (shipped in the installer and portable zip)', () =>
     for (const s of scripts) expect(part(2), s).toContain(s);
   });
 
+  // The text of one Part 2 entry, from its name line to the next entry.
+  const entry = (name: string) => {
+    const p2 = part(2);
+    const at = p2.indexOf(`\n${'-'.repeat(78)}\n${name}\n`);
+    expect(at, name).toBeGreaterThan(0);
+    const end = p2.indexOf(`\n${'-'.repeat(78)}\n`, at + 1);
+    return p2.slice(at, end < 0 ? undefined : end);
+  };
+
+  it('states the Independent JPEG Group credit that FFmpeg\'s libjpeg-derived DCT code requires', () => {
+    // jfdctfst.c, jfdctint_template.c and jrevdct.c: "If only executable code is distributed, then the
+    // accompanying documentation must state that this software is based in part on the work of the IJG".
+    expect(part(1)).toContain('This software is based in part on the work of the Independent JPEG Group.');
+    expect(part(1)).toContain('copyright (C) 1994-1996, Thomas G. Lane');
+    expect(read('LICENSES/THIRD-PARTY.md')).toContain('based in part on the work of the Independent JPEG Group');
+  });
+
+  it('carries the notices of code that libraries bundle from other projects', () => {
+    const sdl = entry('SDL2');
+    expect(sdl).toContain('Adrien Descamps');
+    expect(sdl).toContain('--- Bundled: HIDAPI (SDL src/hidapi), used under the BSD-style licence ---');
+    expect(sdl).toContain('Copyright (c) 2010, Alan Ott, Signal 11 Software');
+    expect(entry('librist')).toContain('Dave Gamble and cJSON contributors');
+    expect(entry('librist')).toContain('Copyright (C) 2011-2023, Yann Collet.');
+    expect(entry('libssh')).toContain('Niels Provos');
+    expect(entry('libssh')).toContain('Ted Unangst');
+    expect(entry('FreeType')).toContain('Computing Research Labs, New Mexico State University');
+    expect(entry('pixman')).toContain('Soren Sandmann Pedersen');
+    expect(entry('cairo')).toContain('M Joonas Pihlaja');
+  });
+
   it('lists only Rust crates and npm packages that are in the lockfiles', () => {
     const lock = read('src-tauri/Cargo.lock');
     const crates = [...part(4).matchAll(/^([A-Za-z0-9_-]+) (\d+\.\d+\.\d+\S*)\n {4}Licence: /gm)];
