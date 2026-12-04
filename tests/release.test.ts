@@ -105,6 +105,29 @@ describe('release.yml', () => {
     expect(collect.indexOf('SHA256SUMS.txt')).toBeGreaterThan(collect.indexOf('ffmpeg-source-'));
   });
 
+  it('attaches the LGPL and MPL sources, their manifest and the third-party notices', () => {
+    const dl = step(yml, 'Download LGPL and MPL sources');
+    expect(dl).toContain('run: pwsh scripts/fetch-lgpl-sources.ps1 -OutDir lgpl-sources\n');
+    expect(dl).toContain('GH_TOKEN: ${{ github.token }}');
+    // Release-only, after the FFmpeg source and before the files are collected.
+    expect(yml.indexOf(dl)).toBeGreaterThan(yml.indexOf(step(yml, 'Download FFmpeg source')));
+    expect(yml.indexOf(dl)).toBeLessThan(yml.indexOf(step(yml, 'Collect release files')));
+    expect(build).not.toContain('fetch-lgpl-sources');
+    const collect = step(yml, 'Collect release files');
+    for (const asset of [
+      'Copy-Item src-tauri/LICENSES/THIRD-PARTY-NOTICES.txt $out',
+      'Copy-Item lgpl-sources/third-party-lgpl-mpl-sources.tar $out',
+      'Copy-Item lgpl-sources/THIRD-PARTY-SOURCES.txt $out',
+    ]) {
+      expect(collect).toContain(asset);
+      expect(collect.indexOf('SHA256SUMS.txt'), asset).toBeGreaterThan(collect.indexOf(asset));
+    }
+    const create = step(yml, 'Create draft release');
+    for (const name of ['THIRD-PARTY-NOTICES.txt', 'third-party-lgpl-mpl-sources.tar', 'THIRD-PARTY-SOURCES.txt']) {
+      expect(create).toContain(`\`${name}\``);
+    }
+  });
+
   it('creates a draft release and never publishes it', () => {
     const create = step(yml, 'Create draft release');
     expect(create).toContain('$files = @(Get-ChildItem release-files -File');
@@ -216,6 +239,106 @@ describe('LICENSES/THIRD-PARTY.md', () => {
   });
 });
 
+// The release attaches the source of every LGPL and MPL component; scripts/lgpl-sources.json says which.
+describe('scripts/lgpl-sources.json and fetch-lgpl-sources.ps1', () => {
+  interface Library { script: string; name: string; slug: string; licence: string; download: string[];
+    second?: { name: string; slug: string; licence: string }; svnRoot?: string; mirror?: string;
+    wraps?: Record<string, { name: string; licence: string }> }
+  interface Crate { name: string; version: string; licence: string; usedIn: string[] }
+  const list = json('scripts/lgpl-sources.json') as { libraries: Library[]; crates: Crate[] };
+  const ps1 = read('scripts/fetch-lgpl-sources.ps1');
+  const md = read('LICENSES/THIRD-PARTY.md');
+  const included = md.slice(0, md.indexOf('### Not in this build'));
+  const notices = read('src-tauri/LICENSES/THIRD-PARTY-NOTICES.txt');
+  const part = (n: number) => notices.slice(notices.indexOf(`\nPart ${n}. `), notices.indexOf(`\nPart ${n + 1}. `));
+  const scriptsBase = `https://github.com/${pin.repo}/blob/${pin.tag}/scripts.d/`;
+  const listed = list.libraries.map((l) => l.script);
+  const links = (text: string) => [...text.matchAll(/\]\((https:\/\/github\.com\/[^)]+\/scripts\.d\/[^)]+)\)/g)].map((m) => m[1]);
+
+  it('lists every library THIRD-PARTY.md names under the LGPL or the MPL, by its build script', () => {
+    const rows = included.split('\n').filter((l) => l.startsWith('| ') && l.includes('/scripts.d/'));
+    const copyleft = rows.filter((r) => /LGPL|MPL/.test(r.split(' | ')[2]));
+    // aribb24, Chromaprint, FriBidi, gme, GMP, LAME, libbluray, libiconv, libplacebo, librsvg, libssh, libzmq,
+    // OpenAL Soft, soxr, SRT, TwoLAME, VapourSynth, cairo, GLib, libpsl, libudfread, Pango.
+    expect(copyleft.length).toBe(22);
+    for (const row of copyleft) {
+      for (const l of links(row)) {
+        expect(l.startsWith(scriptsBase), l).toBe(true);
+        expect(listed, row).toContain(l.slice(scriptsBase.length));
+      }
+    }
+  });
+
+  it('lists every Part 2 notice entry under the LGPL or the MPL', () => {
+    const entries = [...part(2).matchAll(/\n {4}Build: {3}(\S+)\n {4}Licence: ([^\n]*)/g)];
+    expect(entries.length).toBeGreaterThan(50);
+    for (const [, url, licence] of entries) {
+      if (/LGPL|MPL/.test(licence)) expect(listed, url).toContain(url.slice(scriptsBase.length));
+    }
+    // mingw-w64 is ZPL, but some headers it builds from came from Wine under the LGPL.
+    expect(part(2)).toContain('they are distributed under LGPL license');
+    expect(listed).toContain('10-mingw.sh');
+  });
+
+  it('lists only build scripts THIRD-PARTY.md links, once each, with download steps the script handles', () => {
+    const mdScripts = links(included).map((l) => l.slice(scriptsBase.length));
+    expect(new Set(listed).size).toBe(listed.length);
+    expect(new Set(list.libraries.map((l) => l.slug)).size).toBe(listed.length);
+    for (const lib of list.libraries) {
+      expect(mdScripts, lib.script).toContain(lib.script);
+      expect(lib.licence.length, lib.script).toBeGreaterThan(2);
+      expect(lib.slug).toMatch(/^[a-z0-9-]+$/);
+      for (const d of lib.download) {
+        expect(['second-repo', 'submodules', 'svn', 'cargo-vendor'].includes(d) || d.startsWith('meson-wrap:'), d).toBe(true);
+        expect(ps1, d).toContain(d.startsWith('meson-wrap:') ? "'meson-wrap:'" : `'${d}'`);
+      }
+      expect(Boolean(lib.second), lib.script).toBe(lib.download.includes('second-repo'));
+      expect(Boolean(lib.svnRoot), lib.script).toBe(lib.download.includes('svn'));
+      for (const d of lib.download.filter((x) => x.startsWith('meson-wrap:'))) {
+        expect(lib.wraps?.[d.slice('meson-wrap:'.length)]?.licence, d).toBeTruthy();
+      }
+    }
+  });
+
+  it('lists every MPL or LGPL Rust crate in Parts 3 and 4 of THIRD-PARTY-NOTICES.txt', () => {
+    const crates = (n: number) => [...part(n).matchAll(/^([A-Za-z0-9_-]+) (\d+\.\d+\.\d+\S*)\n {4}Licence: ([^\n]*)$/gm)]
+      .filter((m) => /MPL|LGPL/.test(m[3])).map((m) => `${m[1]} ${m[2]} ${m[3]}`);
+    const expected = [
+      ...crates(3).map((c) => `${c} FFmpeg DLLs`),
+      ...crates(4).map((c) => `${c} trimmy.exe`),
+    ].sort();
+    expect(expected.length).toBeGreaterThanOrEqual(11);
+    const actual = list.crates.flatMap((c) => c.usedIn.map((u) => `${c.name} ${c.version} ${c.licence} ${u}`)).sort();
+    expect(actual).toEqual(expected);
+  });
+
+  it('reads commits from the pinned build scripts, verifies every archive and writes the attached files', () => {
+    expect(ps1).toContain("Get-Content -Raw (Join-Path $PSScriptRoot 'ffmpeg-pin.json')");
+    expect(ps1).toContain("Get-Content -Raw (Join-Path $PSScriptRoot 'lgpl-sources.json')");
+    expect(ps1).toContain('"repos/$repo/contents/$($path)?ref=$ref"');
+    expect(ps1).toContain('Get-GitHubFile $pin.repo "scripts.d/$script" $pin.tag');
+    expect(ps1).toContain("$bundle = 'third-party-lgpl-mpl-sources'");
+    expect(ps1).toContain("$manifestName = 'THIRD-PARTY-SOURCES.txt'");
+    expect(ps1).toMatch(/^ {2}\[switch\]\$DryRun$/m);
+    expect(ps1).toContain('function Test-Archive');
+    // Git for Windows defaults to core.autocrlf=true, under which git archive writes CRLF text files.
+    // Every repository the script archives turns it off right after git init, before any archive.
+    const init = ps1.indexOf("Invoke-Tool 'git' @('init', '--quiet', '--bare', $repoDir)");
+    const autocrlf = ps1.indexOf("Invoke-Tool 'git' @('-C', $repoDir, 'config', 'core.autocrlf', 'false')");
+    const eol = ps1.indexOf("Invoke-Tool 'git' @('-C', $repoDir, 'config', 'core.eol', 'lf')");
+    const archive = ps1.indexOf("'archive', '--format=tar'");
+    expect(init).toBeGreaterThan(0);
+    expect(autocrlf).toBeGreaterThan(init);
+    expect(eol).toBeGreaterThan(init);
+    expect(archive).toBeGreaterThan(Math.max(autocrlf, eol));
+    expect(ps1.split("'init', '--quiet', '--bare'").length).toBe(2);
+    expect(ps1.split("'archive', '--format=tar'").length).toBe(2);
+    // No commit hashes written into the script: they come from the build scripts and the pin.
+    expect(ps1).not.toMatch(/\b[0-9a-f]{40}\b/);
+    expect(read('scripts/lgpl-sources.json')).not.toMatch(/\b[0-9a-f]{40}\b/);
+  });
+});
+
 // tauri.conf.json bundles src-tauri/LICENSES/ into the installer, and build.yml copies it into the
 // portable zip, so the notices committed there ship with every copy of the app.
 describe('src-tauri/LICENSES (shipped in the installer and portable zip)', () => {
@@ -286,6 +409,24 @@ describe('src-tauri/LICENSES (shipped in the installer and portable zip)', () =>
     expect(entry('FreeType')).toContain('Computing Research Labs, New Mexico State University');
     expect(entry('pixman')).toContain('Soren Sandmann Pedersen');
     expect(entry('cairo')).toContain('M Joonas Pihlaja');
+  });
+
+  it('names the Rust standard library among the Apache-2.0 crates of Parts 3 and 4', () => {
+    for (const [n, sub] of [[3, '3.1'], [4, '4.1']] as const) {
+      const section = part(n).slice(part(n).indexOf(`\n${sub}  `), part(n).indexOf(`\n${n}.2  `));
+      const at = section.indexOf('\nRust standard library (std, core, alloc');
+      expect(at, sub).toBeGreaterThan(0);
+      const std = section.slice(at, at + 600);
+      expect(std).toContain('Licence: MIT OR Apache-2.0; used under Apache-2.0');
+      expect(std).toContain('Copyright The Rust Project Developers');
+      expect(std).toContain('The full text of the Apache License 2.0 is in section 6.1.');
+    }
+    expect(part(4)).toContain('https://github.com/rust-lang/rust/tree/1.100.1/library');
+  });
+
+  it('names the proxy-libintl subproject that GLib builds in', () => {
+    expect(entry('GLib')).toContain('Bundled: proxy-libintl 0.5');
+    expect(entry('GLib')).toContain('LGPL-2.0-or-later, Copyright (C) 2008 Tor Lillqvist');
   });
 
   it('lists only Rust crates and npm packages that are in the lockfiles', () => {

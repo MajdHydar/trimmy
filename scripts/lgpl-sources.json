@@ -1,0 +1,201 @@
+{
+  "comment": [
+    "The LGPL and MPL components that ship with Trimmy, whose source scripts/fetch-lgpl-sources.ps1 attaches to each release.",
+    "libraries: one entry per FFmpeg-Builds stage, by its script path under scripts.d at the tag in ffmpeg-pin.json. The script reads",
+    "the repository and commit from that build script, so neither is written here. 'download' must list exactly the extra",
+    "download steps the build script performs (second-repo, submodules, svn, cargo-vendor, meson-wrap:<name>); the fetch",
+    "script stops if they differ, so a new step in a future pin cannot be missed. tests/release.test.ts checks that every",
+    "LGPL or MPL library in LICENSES/THIRD-PARTY.md and every MPL crate in THIRD-PARTY-NOTICES.txt is listed here."
+  ],
+  "libraries": [
+    {
+      "script": "10-mingw.sh",
+      "name": "mingw-w64 runtime and winpthreads",
+      "slug": "mingw-w64",
+      "licence": "ZPL-2.1, MIT-style and public domain, with some headers imported from Wine under LGPL-2.1-or-later",
+      "mirror": "https://github.com/mingw-w64/mingw-w64.git",
+      "download": []
+    },
+    {
+      "script": "20-libiconv.sh",
+      "name": "GNU libiconv",
+      "slug": "libiconv",
+      "licence": "LGPL-2.1-or-later",
+      "download": ["second-repo"],
+      "second": {
+        "name": "gnulib (copied into libiconv by its autogen.sh)",
+        "slug": "gnulib",
+        "licence": "Licence per module; the modules built into libiconv are used under the LGPL"
+      }
+    },
+    {
+      "script": "25-fribidi.sh",
+      "name": "GNU FriBidi",
+      "slug": "fribidi",
+      "licence": "LGPL-2.1-or-later",
+      "download": []
+    },
+    {
+      "script": "25-gmp.sh",
+      "name": "GNU MP (GMP)",
+      "slug": "gmp",
+      "licence": "LGPL-3.0-or-later OR GPL-2.0-or-later; used under LGPL-3.0-or-later",
+      "download": []
+    },
+    {
+      "script": "45-libudfread.sh",
+      "name": "libudfread",
+      "slug": "libudfread",
+      "licence": "LGPL-2.1-or-later",
+      "download": []
+    },
+    {
+      "script": "50-chromaprint.sh",
+      "name": "Chromaprint",
+      "slug": "chromaprint",
+      "licence": "MIT, with parts under LGPL-2.1-or-later",
+      "download": []
+    },
+    {
+      "script": "50-gme.sh",
+      "name": "Game Music Emu (libgme)",
+      "slug": "game-music-emu",
+      "licence": "LGPL-2.1-or-later",
+      "download": []
+    },
+    {
+      "script": "50-libaribb24.sh",
+      "name": "aribb24",
+      "slug": "aribb24",
+      "licence": "LGPL-3.0-or-later",
+      "download": [],
+      "note": "The build applies the patches in patches/aribb24 of the FFmpeg-Builds archive and sets the version to 1.0.4 in configure.ac."
+    },
+    {
+      "script": "50-libbluray.sh",
+      "name": "libbluray",
+      "slug": "libbluray",
+      "licence": "LGPL-2.1-or-later",
+      "download": []
+    },
+    {
+      "script": "50-libcurl/40-libpsl.sh",
+      "name": "libpsl",
+      "slug": "libpsl",
+      "licence": "MIT; the Public Suffix List data built into it is MPL-2.0",
+      "download": ["second-repo"],
+      "second": {
+        "name": "Public Suffix List (built into libpsl)",
+        "slug": "publicsuffix-list",
+        "licence": "MPL-2.0"
+      }
+    },
+    {
+      "script": "50-libmp3lame.sh",
+      "name": "LAME (libmp3lame)",
+      "slug": "lame",
+      "licence": "LGPL-2.0-or-later",
+      "download": ["svn"],
+      "svnRoot": "https://svn.code.sf.net/p/lame/svn"
+    },
+    {
+      "script": "50-libplacebo.sh",
+      "name": "libplacebo",
+      "slug": "libplacebo",
+      "licence": "LGPL-2.1-or-later",
+      "download": ["submodules"]
+    },
+    {
+      "script": "50-librsvg/10-glib.sh",
+      "name": "GLib",
+      "slug": "glib",
+      "licence": "LGPL-2.1-or-later",
+      "download": ["submodules", "meson-wrap:proxy-libintl"],
+      "wraps": {
+        "proxy-libintl": { "name": "proxy-libintl (GLib subproject)", "licence": "LGPL-2.0-or-later" }
+      }
+    },
+    {
+      "script": "50-librsvg/20-cairo.sh",
+      "name": "cairo",
+      "slug": "cairo",
+      "licence": "LGPL-2.1-only OR MPL-1.1; used under LGPL-2.1",
+      "download": []
+    },
+    {
+      "script": "50-librsvg/30-pango.sh",
+      "name": "Pango",
+      "slug": "pango",
+      "licence": "LGPL-2.0-or-later",
+      "download": []
+    },
+    {
+      "script": "50-librsvg/99-librsvg.sh",
+      "name": "librsvg",
+      "slug": "librsvg",
+      "licence": "LGPL-2.1-or-later",
+      "download": ["cargo-vendor"],
+      "note": "The build vendors the crates pinned in librsvg's Cargo.lock (cargo vendor --versioned-dirs). The MPL-2.0 crates among them are in this archive as separate files; the others are under permissive licences, with their notices in Part 3 of THIRD-PARTY-NOTICES.txt."
+    },
+    {
+      "script": "50-libssh.sh",
+      "name": "libssh",
+      "slug": "libssh",
+      "licence": "LGPL-2.1, with an exception for linking with OpenSSL",
+      "download": []
+    },
+    {
+      "script": "50-libzmq.sh",
+      "name": "ZeroMQ (libzmq)",
+      "slug": "libzmq",
+      "licence": "MPL-2.0",
+      "download": []
+    },
+    {
+      "script": "50-openal.sh",
+      "name": "OpenAL Soft",
+      "slug": "openal-soft",
+      "licence": "LGPL-2.0-or-later",
+      "download": []
+    },
+    {
+      "script": "50-soxr.sh",
+      "name": "SoX Resampler (libsoxr)",
+      "slug": "soxr",
+      "licence": "LGPL-2.1-or-later",
+      "download": []
+    },
+    {
+      "script": "50-srt.sh",
+      "name": "SRT",
+      "slug": "srt",
+      "licence": "MPL-2.0",
+      "download": []
+    },
+    {
+      "script": "50-twolame.sh",
+      "name": "TwoLAME",
+      "slug": "twolame",
+      "licence": "LGPL-2.1-or-later",
+      "download": []
+    },
+    {
+      "script": "50-vapoursynth.sh",
+      "name": "VapourSynth headers",
+      "slug": "vapoursynth",
+      "licence": "LGPL-2.1-or-later",
+      "download": []
+    }
+  ],
+  "crates": [
+    { "name": "cssparser", "version": "0.37.0", "licence": "MPL-2.0", "usedIn": ["FFmpeg DLLs"] },
+    { "name": "cssparser", "version": "0.38.0", "licence": "MPL-2.0", "usedIn": ["trimmy.exe"] },
+    { "name": "cssparser-color", "version": "0.5.0", "licence": "MPL-2.0", "usedIn": ["FFmpeg DLLs"] },
+    { "name": "cssparser-macros", "version": "0.7.1", "licence": "MPL-2.0", "usedIn": ["FFmpeg DLLs", "trimmy.exe"] },
+    { "name": "dtoa-short", "version": "0.3.5", "licence": "MPL-2.0", "usedIn": ["FFmpeg DLLs", "trimmy.exe"] },
+    { "name": "mp4parse", "version": "0.17.0", "licence": "MPL-2.0", "usedIn": ["FFmpeg DLLs"] },
+    { "name": "option-ext", "version": "0.2.0", "licence": "MPL-2.0", "usedIn": ["trimmy.exe"] },
+    { "name": "selectors", "version": "0.40.0", "licence": "MPL-2.0", "usedIn": ["FFmpeg DLLs"] },
+    { "name": "selectors", "version": "0.41.0", "licence": "MPL-2.0", "usedIn": ["trimmy.exe"] }
+  ]
+}
