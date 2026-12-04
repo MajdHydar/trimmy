@@ -1,6 +1,7 @@
 import './styles.css';
 import { cacheId, reduce, type Action, type AppState, type SaveMode, type Trim } from './app/state';
-import { detectEncoder, ENCODER_ORDER, type H264Encoder } from './engine/encoders';
+import { cachedEncoder } from './app/encoderCache';
+import type { H264Encoder } from './engine/encoders';
 import { findStartKeyframe } from './engine/keyframes';
 import { outputPath } from './engine/naming';
 import { makeThumbnails, needsProxy, proxyArgs } from './engine/preview';
@@ -43,18 +44,7 @@ function applyTheme(): void {
 
 // ---------- encoder detection, cached per ffmpeg build ----------
 
-async function detectCachedEncoder(): Promise<H264Encoder | null> {
-  const r = await tauriRunner.run('ffmpeg', ['-version']);
-  const key = `enc:${r.stdout.split(/\r?\n/)[0] ?? ''}`;
-  const cached = localStorage.getItem(key);
-  if (cached === 'null') return null;
-  if (cached && (ENCODER_ORDER as string[]).includes(cached)) return cached as H264Encoder;
-  const found = await detectEncoder(tauriRunner);
-  localStorage.setItem(key, found ?? 'null');
-  return found;
-}
-
-const encoderReady: Promise<H264Encoder | null> = detectCachedEncoder().catch(() => null);
+const encoderReady: Promise<H264Encoder | null> = cachedEncoder(tauriRunner, localStorage).catch(() => null);
 
 // ---------- state + rendering ----------
 
