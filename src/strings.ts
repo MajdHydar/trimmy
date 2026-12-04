@@ -8,6 +8,7 @@ export const S = {
   chooseFile: 'Choose a file',
   dropSub: 'MP4, MKV or MOV, any size. Your video never leaves this PC.',
 
+  closeVideo: 'Close video',
   trimBar: 'Trim bar',
   start: 'Start',
   end: 'End',

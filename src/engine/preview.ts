@@ -101,6 +101,20 @@ export async function makeProxy(
 /** How many thumbnails the trim bar shows. */
 export const THUMB_COUNT = 12;
 
+/** Where makeThumbnails writes thumbnail `i` of `count` in `dir`. */
+export function thumbnailPaths(dir: string, count = THUMB_COUNT): string[] {
+  return Array.from({ length: count }, (_, i) => joinPath(dir, `thumb-${String(i).padStart(2, '0')}.jpg`));
+}
+
+/**
+ * Every file the preview work can leave in a source's cache folder: both proxy names and the thumbnails. Deleted
+ * when the clip is closed. Never includes the source itself, which lives outside the cache folder.
+ */
+export function previewFiles(dir: string): string[] {
+  const base = joinPath(dir, 'preview');
+  return [`${base}.mp4`, `${base}.webm`, ...thumbnailPaths(dir)];
+}
+
 /** Folder operations makeThumbnails needs; the webview passes Tauri commands, tests pass node:fs. */
 export interface ThumbFs {
   ensureDir: (dir: string) => Promise<void>;
@@ -109,24 +123,32 @@ export interface ThumbFs {
 
 /**
  * Makes `count` thumbnails in `dir` (created if missing). On the first failure no further ffmpeg runs start; once the
- * runs already going have finished, every thumbnail file is removed and the first error is thrown.
+ * runs already going have finished, every thumbnail file is removed and the first error is thrown. Aborting `signal`
+ * kills the running ffmpeg processes and counts as a failure with code 'cancelled'.
  */
 export async function makeThumbnails(
   runner: ProcessRunner, info: MediaInfo, dir: string, fs: ThumbFs, count = THUMB_COUNT, concurrency = 4,
+  signal?: AbortSignal,
 ): Promise<string[]> {
+  const cancelled = () => new EngineError('cancelled', 'thumbnails cancelled');
+  if (signal?.aborted) throw cancelled();
   const times = thumbnailTimes(info.durationS, count);
-  const paths = times.map((_, i) => joinPath(dir, `thumb-${String(i).padStart(2, '0')}.jpg`));
+  const paths = thumbnailPaths(dir, count);
   await fs.ensureDir(dir);
   let next = 0;
   let failure: unknown = null;
   const worker = async () => {
     while (failure === null && next < count) {
+      if (signal?.aborted) {
+        failure = cancelled();
+        break;
+      }
       const i = next++;
       try {
-        const r = await runner.run('ffmpeg', thumbnailArgs(info.path, times[i], paths[i], info.video.index));
+        const r = await runner.run('ffmpeg', thumbnailArgs(info.path, times[i], paths[i], info.video.index), { signal });
         if (r.code !== 0) throw new EngineError('failed', `thumbnail ${i} failed`);
       } catch (e) {
-        failure ??= e;
+        failure ??= signal?.aborted ? cancelled() : e;
       }
     }
   };

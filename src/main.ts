@@ -1,11 +1,13 @@
 import './styles.css';
-import { cacheId, reduce, type Action, type AppState, type SaveMode, type Trim } from './app/state';
+import {
+  cacheId, canClose, dropOpens, reduce, type Action, type AppState, type SaveMode, type Trim,
+} from './app/state';
 import { cachedEncoder } from './app/encoderCache';
 import { DEFAULT_ACCENTS, loadAccents, loadMica } from './app/theme';
 import type { H264Encoder } from './engine/encoders';
 import { findStartKeyframe } from './engine/keyframes';
 import { outputPath } from './engine/naming';
-import { makeProxy, makeThumbnails, needsProxy } from './engine/preview';
+import { makeProxy, makeThumbnails, needsProxy, previewFiles, THUMB_COUNT } from './engine/preview';
 import { probe } from './engine/probe';
 import { runLossless, runSmall } from './engine/save';
 import { EngineError, type EngineErrorCode } from './engine/types';
@@ -24,8 +26,7 @@ const root = document.getElementById('app') as HTMLElement;
 let state: AppState = { kind: 'empty' };
 let encoder: H264Encoder | null | undefined; // undefined while detection runs
 let preparing = false;
-let loadToken = 0;
-let loadAbort: AbortController | null = null;
+let focusChoose = false; // after closing a clip, focus "Choose a file"
 let saveAbort: AbortController | null = null;
 let trimView: TrimView | null = null;
 let keyframe: { info: Trim['info']; startS: number; keyframeS: number } | null = null;
@@ -106,17 +107,18 @@ function render(): void {
   switch (state.kind) {
     case 'empty': {
       const error = state.error;
-      mount(`empty:${error ?? ''}`, () => renderEmpty({ error, onChoose: () => void choose() }));
+      mount(`empty:${error ?? ''}`, () => renderEmpty({ error, onChoose: () => void choose(), focus: focusChoose }));
+      focusChoose = false;
       break;
     }
     case 'loading':
-      mount(`loading:${preparing}`, () => renderLoading({ preparing, onCancel: cancelLoad }));
+      mount(`loading:${preparing}`, () => renderLoading({ preparing, onCancel: closeVideo }));
       break;
     case 'trim': {
       if (!trimView) {
         unmount();
         trimView = new TrimView(state, {
-          url: fileUrl, dispatch, save: (m) => void save(m), cancelSave: () => saveAbort?.abort(),
+          url: fileUrl, dispatch, save: (m) => void save(m), cancelSave: () => saveAbort?.abort(), close: closeVideo,
         });
         root.append(trimView.el);
       } else if (mounted) {
@@ -139,7 +141,7 @@ function render(): void {
         outPath, bytes,
         onCopy: () => copyFileToClipboard(outPath),
         onReveal: () => void revealInFolder(outPath).catch(() => {}),
-        onAnother: () => dispatch({ type: 'reset' }),
+        onAnother: closeVideo,
       }));
       break;
     }
@@ -169,12 +171,39 @@ const PROBE_ERRORS: Partial<Record<EngineErrorCode, string>> = {
 
 const canPlay = (mime: string) => document.createElement('video').canPlayType(mime) !== '';
 
+/**
+ * Background work for the open clip: the preview copy and thumbnails in its cache folder. Closing or replacing the
+ * clip aborts it (killing its ffmpeg runs), waits for those runs to stop, then deletes the cache files.
+ */
+interface Session { abort: AbortController; dir: string | null; tasks: Promise<unknown>[] }
+let session: Session | null = null;
+const TIDY_WAIT_MS = 3000;
+/** Settles once every ended session's files are deleted. */
+let tidying: Promise<unknown> = Promise.resolve();
+
+function endSession(): void {
+  window.clearTimeout(keyframeTimer);
+  const s = session;
+  session = null;
+  if (!s) return;
+  s.abort.abort();
+  const dir = s.dir;
+  if (!dir) return;
+  // Each session tidies on its own, so one stuck process never keeps another session's files around.
+  const tidy = Promise.allSettled(s.tasks).then(async () => {
+    // Best effort: a file the webview still holds stays until the next run overwrites it.
+    for (const p of previewFiles(dir)) await deleteFile(p).catch(() => {});
+  });
+  tidying = Promise.allSettled([tidying, tidy]);
+}
+
 async function openFile(path: string): Promise<void> {
-  const token = ++loadToken;
-  const live = () => token === loadToken;
-  loadAbort?.abort();
-  loadAbort = new AbortController();
-  const { signal } = loadAbort;
+  if (!dropOpens(state)) return;
+  endSession();
+  const mine: Session = { abort: new AbortController(), dir: null, tasks: [] };
+  session = mine;
+  const live = () => session === mine;
+  const { signal } = mine.abort;
   preparing = false;
   keyframe = null;
   dispatch({ type: 'open', path });
@@ -182,14 +211,23 @@ async function openFile(path: string): Promise<void> {
     const info = await probe(tauriRunner, path);
     if (!live()) return;
     const cacheSub = cacheId(path, info.sizeBytes);
+    // Reopening the file just closed uses the same folder: let its old files go before new ones are written,
+    // but never wait long on a process that will not die.
+    await Promise.race([tidying, new Promise((r) => window.setTimeout(r, TIDY_WAIT_MS))]);
+    if (!live()) return;
     const dir = await tempDir(cacheSub);
+    if (!live()) return;
+    mine.dir = dir;
     let previewPath = path;
     if (needsProxy(info, canPlay)) {
       preparing = true;
       render();
       const enc = await encoderReady;
+      if (!live()) return;
       // If the proxy fails or ffmpeg cannot start, fall back to the original: saving still works without a preview.
-      const proxy = await makeProxy(tauriRunner, info, dir, enc, signal);
+      const run = makeProxy(tauriRunner, info, dir, enc, signal);
+      mine.tasks.push(run);
+      const proxy = await run;
       if (!live()) return;
       if (proxy) previewPath = proxy;
     }
@@ -197,8 +235,10 @@ async function openFile(path: string): Promise<void> {
     dispatch({ type: 'loaded', info, previewPath });
     // temp_dir creates the folder (again, if it was cleaned up meanwhile); delete_file tidies a failed run.
     const thumbFs = { ensureDir: async () => { await tempDir(cacheSub); }, deleteFile };
-    makeThumbnails(tauriRunner, info, dir, thumbFs).then((thumbs) => {
-      if (live()) dispatch({ type: 'thumbsReady', thumbs });
+    const thumbs = makeThumbnails(tauriRunner, info, dir, thumbFs, THUMB_COUNT, 4, signal);
+    mine.tasks.push(thumbs);
+    thumbs.then((t) => {
+      if (live()) dispatch({ type: 'thumbsReady', thumbs: t });
     }).catch(() => {});
   } catch (e) {
     if (!live()) return;
@@ -208,10 +248,14 @@ async function openFile(path: string): Promise<void> {
   }
 }
 
-function cancelLoad(): void {
-  loadToken++;
-  loadAbort?.abort();
+/** The X on the preview, Cancel while the preview is prepared, and Trim another: back to the empty screen. */
+function closeVideo(): void {
+  if (!canClose(state)) return;
+  trimView?.pause();
+  endSession();
   preparing = false;
+  keyframe = null;
+  focusChoose = true;
   dispatch({ type: 'reset' });
 }
 
@@ -298,7 +342,8 @@ async function start(): Promise<void> {
   void loadAccents(accentColors).then((a) => { accents = a; applyTheme(); });
   void loadMica(supportsMica).then((m) => document.documentElement.classList.toggle('mica', m));
   void encoderReady.then((enc) => { encoder = enc; render(); });
-  void onFileDrop((path) => { if (state.kind === 'empty') void openFile(path); });
+  // A drop opens the file from any screen, replacing the open clip, except while a save runs.
+  void onFileDrop((path) => { if (dropOpens(state)) void openFile(path); });
 
   const path = await launchFile().catch(() => null);
   if (path) void openFile(path);

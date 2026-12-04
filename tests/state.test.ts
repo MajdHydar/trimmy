@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cacheId, fnv1a, reduce, type AppState, type Trim } from '../src/app/state';
+import { cacheId, canClose, dropOpens, fnv1a, reduce, type AppState, type Trim } from '../src/app/state';
 import type { MediaInfo } from '../src/engine/types';
 
 const info: MediaInfo = {
@@ -114,6 +114,59 @@ describe('reduce', () => {
   it('failed while loading gives empty with an error', () => {
     const s = reduce(reduce({ kind: 'empty' }, { type: 'open', path: 'a.mp4' }), { type: 'failed', message: 'bad' });
     expect(s).toEqual({ kind: 'empty', error: 'bad' });
+  });
+});
+
+describe('closing the clip and replacing it (owner request 2026-12-04)', () => {
+  const saving = () => reduce(trim(), { type: 'saveStarted', mode: 'full' });
+  const saved = () => reduce(saving(), { type: 'saveDone', outPath: String.raw`C:\Videos\clip (trimmed).mp4`, bytes: 1 });
+  const loading: AppState = { kind: 'loading', path: 'a.mp4' };
+
+  it('reset on trim, on loading and on saved gives a plain empty screen', () => {
+    expect(reduce(trim({ error: 'x' }), { type: 'reset' })).toEqual({ kind: 'empty' });
+    expect(reduce(loading, { type: 'reset' })).toEqual({ kind: 'empty' });
+    expect(reduce(saved(), { type: 'reset' })).toEqual({ kind: 'empty' });
+  });
+
+  it('open on trim starts loading the new file', () => {
+    expect(reduce(trim(), { type: 'open', path: 'b.mp4' })).toEqual({ kind: 'loading', path: 'b.mp4' });
+  });
+
+  it('open on saved starts loading the new file', () => {
+    expect(reduce(saved(), { type: 'open', path: 'b.mp4' })).toEqual({ kind: 'loading', path: 'b.mp4' });
+  });
+
+  it('open while saving is ignored', () => {
+    const s = saving();
+    expect(reduce(s, { type: 'open', path: 'b.mp4' })).toBe(s);
+  });
+
+  it('canClose: the trim screen when not saving, and the loading screen', () => {
+    expect(canClose(trim())).toBe(true);
+    expect(canClose(trim({ error: 'x' }))).toBe(true);
+    expect(canClose(loading)).toBe(true);
+    expect(canClose(saving())).toBe(false);
+    expect(canClose({ kind: 'empty' })).toBe(false);
+  });
+
+  it('canClose: the saved screen (Trim another closes the clip too)', () => {
+    expect(canClose(saved())).toBe(true);
+  });
+
+  it('dropOpens: everywhere except while a save runs', () => {
+    expect(dropOpens({ kind: 'empty' })).toBe(true);
+    expect(dropOpens({ kind: 'empty', error: 'x' })).toBe(true);
+    expect(dropOpens(loading)).toBe(true);
+    expect(dropOpens(trim())).toBe(true);
+    expect(dropOpens(saved())).toBe(true);
+    expect(dropOpens(saving())).toBe(false);
+  });
+
+  it('a drop the helper allows always reaches loading in the reducer', () => {
+    for (const s of [{ kind: 'empty' } as AppState, loading, trim(), saved()]) {
+      expect(dropOpens(s)).toBe(true);
+      expect(reduce(s, { type: 'open', path: 'b.mp4' })).toEqual({ kind: 'loading', path: 'b.mp4' });
+    }
   });
 });
 

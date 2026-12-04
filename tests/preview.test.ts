@@ -5,7 +5,8 @@ import { nodeRunner, ffmpegAvailable } from './helpers/nodeRunner';
 import { probe } from '../src/engine/probe';
 import { toneMapFilter } from '../src/engine/hdr';
 import {
-  joinPath, makeProxy, makeThumbnails, needsProxy, previewMime, proxyArgs, THUMB_COUNT, thumbnailArgs, thumbnailTimes,
+  joinPath, makeProxy, makeThumbnails, needsProxy, previewFiles, previewMime, proxyArgs, THUMB_COUNT, thumbnailArgs,
+  thumbnailTimes,
 } from '../src/engine/preview';
 import type { MediaInfo, ProcessRunner, RunResult } from '../src/engine/types';
 
@@ -195,6 +196,47 @@ describe('makeThumbnails failure handling', () => {
     const fs = fakeFs(async () => { throw new Error('delete boom'); });
     await expect(makeThumbnails(fakeRunner(() => ok(1)), info('h264'), 'dir', fs, 2, 1))
       .rejects.toMatchObject({ name: 'EngineError', code: 'failed' });
+  });
+});
+
+describe('makeThumbnails cancel (closing the clip)', () => {
+  it('an already-aborted signal starts no ffmpeg run and rejects as cancelled', async () => {
+    const r = fakeRunner(() => ok());
+    const ac = new AbortController();
+    ac.abort();
+    await expect(makeThumbnails(r, info('h264'), 'dir', fakeFs(), 12, 4, ac.signal))
+      .rejects.toMatchObject({ name: 'EngineError', code: 'cancelled' });
+    expect(r.calls).toHaveLength(0);
+  });
+  it('passes the signal to each run, stops spawning once aborted and removes the thumbnails', async () => {
+    const fs = fakeFs();
+    const ac = new AbortController();
+    const seen: (AbortSignal | undefined)[] = [];
+    const r = fakeRunner(async (_bin, _args, opts) => {
+      seen.push(opts?.signal);
+      ac.abort(); // the user closes the clip while the first run is going
+      return { code: -1, stdout: '', stderr: '' };
+    });
+    await expect(makeThumbnails(r, info('h264'), 'dir', fs, 4, 1, ac.signal))
+      .rejects.toMatchObject({ name: 'EngineError', code: 'cancelled' });
+    expect(r.calls).toHaveLength(1);
+    expect(seen).toEqual([ac.signal]);
+    expect(fs.log.filter((l) => l.startsWith('rm'))).toHaveLength(4);
+  });
+});
+
+describe('previewFiles', () => {
+  it('lists both proxy names and every thumbnail, all inside the cache folder', () => {
+    const dir = String.raw`C:\Temp\Trimmy\ab12`;
+    const files = previewFiles(dir);
+    expect(files).toContain(proxyArgs(info('hevc'), joinPath(dir, 'preview'), 'h264_nvenc').outPath);
+    expect(files).toContain(proxyArgs(info('hevc'), joinPath(dir, 'preview'), null).outPath);
+    for (let i = 0; i < THUMB_COUNT; i++) expect(files).toContain(joinPath(dir, `thumb-${String(i).padStart(2, '0')}.jpg`));
+    expect(files).toHaveLength(2 + THUMB_COUNT);
+    expect(files.every((f) => f.startsWith(dir + '\\'))).toBe(true);
+  });
+  it('never lists the source video', () => {
+    expect(previewFiles('dir')).not.toContain(info('h264').path);
   });
 });
 
