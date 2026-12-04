@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { cachedEncoder, type KeyValueStore } from '../src/app/encoderCache';
-import { cudaWarmupArgs } from '../src/engine/encoders';
-import type { ProcessRunner, RunResult } from '../src/engine/types';
+import {
+  cachedEncoder, redetectEncoder, saveWithRedetect, type KeyValueStore,
+} from '../src/app/encoderCache';
+import { cudaWarmupArgs, type H264Encoder } from '../src/engine/encoders';
+import { EngineError, type ProcessRunner, type RunResult } from '../src/engine/types';
 
 function memStore(init: Record<string, string> = {}): KeyValueStore & { data: Record<string, string> } {
   const data = { ...init };
@@ -9,6 +11,7 @@ function memStore(init: Record<string, string> = {}): KeyValueStore & { data: Re
     data,
     getItem: (k) => (k in data ? data[k] : null),
     setItem: (k, v) => { data[k] = v; },
+    removeItem: (k) => { delete data[k]; },
   };
 }
 
@@ -117,5 +120,108 @@ describe('cachedEncoder', () => {
     };
     expect(await cachedEncoder(r, store)).toBe('h264_nvenc');
     expect(Object.keys(store.data)).toEqual([]);
+  });
+});
+
+describe('redetectEncoder (the cached encoder failed a small save)', () => {
+  const key = `enc:${VERSION}`;
+
+  it('drops the cached encoder, detects again at once and caches and returns a different working one', async () => {
+    // The PC moved from an NVIDIA card to an AMD one: NVENC is cached but no longer works.
+    const store = memStore({ [key]: 'h264_nvenc' });
+    const r = runner((enc) => (enc === 'h264_amf' ? ok : fail));
+    expect(await redetectEncoder(r, store, 'h264_nvenc')).toBe('h264_amf');
+    expect(store.data[key]).toBe('h264_amf');
+    expect(r.tests).toBe(2);
+  });
+
+  it('returns null when detection finds the same encoder again (it works, so the save failed for another reason)', async () => {
+    const store = memStore({ [key]: 'h264_amf' });
+    const r = runner((enc) => (enc === 'h264_amf' ? ok : fail));
+    expect(await redetectEncoder(r, store, 'h264_amf')).toBeNull();
+    expect(store.data[key]).toBe('h264_amf');
+  });
+
+  it('returns null and leaves nothing cached when no encoder works now, so the next launch detects again', async () => {
+    const store = memStore({ [key]: 'h264_nvenc' });
+    expect(await redetectEncoder(runner(() => fail), store, 'h264_nvenc')).toBeNull();
+    expect(store.data).toEqual({});
+  });
+});
+
+describe('saveWithRedetect', () => {
+  const failed = new EngineError('failed', 'Conversion failed!');
+
+  function harness(results: Record<string, 'ok' | EngineError>, found: H264Encoder | null | Error) {
+    const saves: H264Encoder[] = [];
+    const redetects: H264Encoder[] = [];
+    const changed: H264Encoder[] = [];
+    const p = {
+      encoder: 'h264_nvenc' as H264Encoder,
+      save: async (enc: H264Encoder) => {
+        saves.push(enc);
+        const r = results[enc];
+        if (r instanceof EngineError) throw r;
+        return `saved with ${enc}`;
+      },
+      redetect: async (enc: H264Encoder) => {
+        redetects.push(enc);
+        if (found instanceof Error) throw found;
+        return found;
+      },
+      onEncoderChanged: (enc: H264Encoder) => { changed.push(enc); },
+    };
+    return { p, saves, redetects, changed };
+  }
+
+  it('a save that works never re-detects', async () => {
+    const h = harness({ h264_nvenc: 'ok' }, 'h264_amf');
+    expect(await saveWithRedetect(h.p)).toBe('saved with h264_nvenc');
+    expect(h.redetects).toEqual([]);
+  });
+
+  it('a plain failure re-detects and retries the save once with a different working encoder', async () => {
+    const h = harness({ h264_nvenc: failed, h264_amf: 'ok' }, 'h264_amf');
+    expect(await saveWithRedetect(h.p)).toBe('saved with h264_amf');
+    expect(h.saves).toEqual(['h264_nvenc', 'h264_amf']);
+    expect(h.redetects).toEqual(['h264_nvenc']);
+    expect(h.changed).toEqual(['h264_amf']);
+  });
+
+  it('retries only once: a failure with the new encoder is reported', async () => {
+    const second = new EngineError('failed', 'second');
+    const h = harness({ h264_nvenc: failed, h264_amf: second }, 'h264_amf');
+    await expect(saveWithRedetect(h.p)).rejects.toBe(second);
+    expect(h.saves).toEqual(['h264_nvenc', 'h264_amf']);
+  });
+
+  it('shows the original error when detection finds nothing new or itself fails', async () => {
+    for (const found of [null, new Error('spawn failed')]) {
+      const h = harness({ h264_nvenc: failed }, found);
+      await expect(saveWithRedetect(h.p)).rejects.toBe(failed);
+      expect(h.saves).toEqual(['h264_nvenc']);
+      expect(h.changed).toEqual([]);
+    }
+  });
+
+  it('never re-detects after a cancel, a full disk, a file in use or an oversize result', async () => {
+    for (const code of ['cancelled', 'disk-full', 'in-use', 'oversize'] as const) {
+      const e = new EngineError(code);
+      const h = harness({ h264_nvenc: e }, 'h264_amf');
+      await expect(saveWithRedetect(h.p)).rejects.toBe(e);
+      expect(h.redetects, code).toEqual([]);
+    }
+    const h = harness({}, 'h264_amf');
+    const odd = new Error('not an engine error');
+    await expect(saveWithRedetect({ ...h.p, save: async () => { throw odd; } })).rejects.toBe(odd);
+    expect(h.redetects).toEqual([]);
+  });
+
+  it('a save cancelled while detection runs is reported as cancelled, without a retry', async () => {
+    const ac = new AbortController();
+    const h = harness({ h264_nvenc: failed, h264_amf: 'ok' }, 'h264_amf');
+    const redetect = async (enc: H264Encoder) => { ac.abort(); return h.p.redetect(enc); };
+    await expect(saveWithRedetect({ ...h.p, redetect, signal: ac.signal })).rejects.toMatchObject({ code: 'cancelled' });
+    expect(h.saves).toEqual(['h264_nvenc']);
   });
 });

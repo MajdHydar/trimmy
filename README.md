@@ -47,6 +47,7 @@ Get the latest version from the [releases page](https://github.com/MajdHydar/tri
 
 - **Installer** (the `-setup.exe` file). Installs for your Windows account only, so it doesn't ask for administrator rights. It adds Trimmy to the "Open with" menu for `.mp4`, `.mkv` and `.mov` files.
 - **Portable** (`Trimmy-portable.zip`). Unzip it anywhere and run `trimmy.exe`. Nothing is installed, and Trimmy isn't added to the "Open with" menu.
+  It needs the Microsoft Edge WebView2 Runtime, which is built into Windows 11 and current Windows 10 (the installer adds it if it's missing).
 
 Trimmy is built for 64-bit Windows 10 and 11. Each release also includes a `SHA256SUMS.txt` file with a SHA-256 checksum for every download.
 
@@ -116,7 +117,7 @@ A copy without re-encoding can only begin on a keyframe, a frame the video can b
 It has to fit in 20 MB, so it is re-encoded at a lower bitrate. The longer the selection, the less data each second gets, so Trimmy lowers the frame rate and then the resolution. A shorter selection looks better. Use **Save in full quality** when quality matters more than size.
 
 **Where does Trimmy put temporary files?**
-In `%TEMP%\Trimmy`, one folder per open clip, holding a preview copy (only when your PC can't play the original) and thumbnails. Closing the clip deletes them, and Trimmy removes leftovers from a crashed session the next time it starts. Your saved files go next to the original.
+In `%TEMP%\Trimmy`, one folder per open clip, holding thumbnails and, when needed, a preview copy (made when your PC can't play the original, and always for HDR clips, so their colours look right on screen). Closing the clip deletes them, and Trimmy removes leftovers from a crashed session the next time it starts. Your saved files go next to the original.
 
 **Does it upload my video?**
 No. Trimmy works offline, has no accounts and sends no telemetry. Your video stays on your PC.

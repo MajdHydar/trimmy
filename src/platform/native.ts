@@ -47,8 +47,20 @@ export function pickVideo(): Promise<string | null> {
   });
 }
 
+/** The Save dialog, used when the source's folder is not writable. Offers MP4 only, the one format Trimmy writes. */
 export function pickSavePath(defaultPath: string): Promise<string | null> {
-  return save({ defaultPath });
+  return save({ defaultPath, filters: [{ name: S.mp4Filter, extensions: ['mp4'] }] });
+}
+
+/**
+ * Runs `beforeClose` when the window is asked to close, then lets it close: the API destroys the window once the
+ * handler returns (core:window:allow-destroy). `beforeClose` must finish in bounded time; an error in it is ignored
+ * so the window can always close.
+ */
+export function onWindowClose(beforeClose: () => Promise<void>): Promise<() => void> {
+  return getCurrentWindow().onCloseRequested(async () => {
+    await beforeClose().catch(() => {});
+  });
 }
 
 export const revealInFolder = (path: string) => revealItemInDir(path);

@@ -2,13 +2,14 @@ import './styles.css';
 import {
   cacheId, canClose, dropOpens, reduce, type Action, type AppState, type SaveMode, type Trim,
 } from './app/state';
-import { cachedEncoder } from './app/encoderCache';
+import { finishSaveBeforeClose } from './app/closing';
+import { cachedEncoder, redetectEncoder, saveWithRedetect } from './app/encoderCache';
 import { keyframePlan, ownedByAnother, type KeyframeTarget } from './app/session';
 import { REVEAL_CAP_MS, revealWhenReady } from './app/startup';
 import { DEFAULT_ACCENTS, loadAccents, loadMica } from './app/theme';
 import type { H264Encoder } from './engine/encoders';
 import { findStartKeyframe } from './engine/keyframes';
-import { outputPath } from './engine/naming';
+import { asMp4Path, outputPath, samePath } from './engine/naming';
 import {
   makeProxy, makeThumbnails, needsProxy, proxyOnPlaybackError, THUMB_COUNT, tidyPreviewFiles,
 } from './engine/preview';
@@ -17,8 +18,8 @@ import { runLossless, runSmall } from './engine/save';
 import { EngineError, type EngineErrorCode } from './engine/types';
 import {
   accentColors, copyFileToClipboard, deleteFile, dirWritable, fileSize, fileUrl, launchFile, onFileDrop,
-  claimCache, pathExists, pickSavePath, pickVideo, revealInFolder, setTitle, showWindow, supportsMica, tempDir,
-  type AccentColors,
+  claimCache, onWindowClose, pathExists, pickSavePath, pickVideo, revealInFolder, setTitle, showWindow, supportsMica,
+  tempDir, type AccentColors,
 } from './platform/native';
 import { tauriRunner } from './platform/tauriRunner';
 import { fill, S } from './strings';
@@ -35,6 +36,7 @@ let encoder: H264Encoder | null | undefined; // undefined while detection runs
 let preparing = false;
 let focusChoose = false; // after closing a clip, focus "Choose a file"
 let saveAbort: AbortController | null = null;
+let saveRun: Promise<void> | null = null; // the running save(), which closing the window waits for
 let trimView: TrimView | null = null;
 let keyframe: { info: Trim['info']; startS: number; keyframeS: number } | null = null;
 let keyframeTimer: number | undefined;
@@ -128,7 +130,7 @@ function render(): void {
       if (!trimView) {
         unmount();
         trimView = new TrimView(state, {
-          url: fileUrl, dispatch, save: (m) => void save(m), cancelSave: () => saveAbort?.abort(), close: closeVideo,
+          url: fileUrl, dispatch, save: startSave, cancelSave: () => saveAbort?.abort(), close: closeVideo,
           previewFailed,
         });
         root.append(trimView.el);
@@ -350,6 +352,29 @@ const SAVE_ERRORS: Partial<Record<EngineErrorCode, string>> = {
 
 const dirOf = (p: string) => p.slice(0, Math.max(p.lastIndexOf('\\'), p.lastIndexOf('/')) + 1);
 
+/**
+ * The Save dialog, for a folder Trimmy cannot write to. The name is made to end in .mp4; if that made it the name of
+ * a file that already exists (which Windows did not ask about), the dialog opens again on that name, so Windows asks
+ * before it is replaced. Null when the user cancels.
+ */
+async function askSavePath(suggested: string): Promise<string | null> {
+  let shown = suggested;
+  for (;;) {
+    const picked = await pickSavePath(shown);
+    if (!picked) return null;
+    const out = asMp4Path(picked);
+    if (out === picked || !(await pathExists(out))) return out;
+    shown = out;
+  }
+}
+
+/** Starts a save and remembers it, so closing the window can cancel it and wait for its clean-up. */
+function startSave(mode: SaveMode): void {
+  const run = save(mode);
+  saveRun = run;
+  void run.finally(() => { if (saveRun === run) saveRun = null; });
+}
+
 async function save(mode: SaveMode): Promise<void> {
   if (state.kind !== 'trim' || state.saving) return;
   const s = state;
@@ -359,17 +384,35 @@ async function save(mode: SaveMode): Promise<void> {
   dispatch({ type: 'saveStarted', mode });
   try {
     let outPath: string | null = await outputPath(s.info.path, mode === 'full' ? 'trimmed' : 'small', pathExists);
-    if (!(await dirWritable(dirOf(outPath)))) outPath = await pickSavePath(outPath);
+    if (!(await dirWritable(dirOf(outPath)))) outPath = await askSavePath(outPath);
     if (!outPath || signal.aborted) {
       dispatch({ type: 'cancelSave' });
       return;
     }
+    if (samePath(outPath, s.info.path)) {
+      dispatch({ type: 'saveFailed', message: S.sameAsSource });
+      return;
+    }
+    // A file picked in the Save dialog may already exist (the user chose to replace it): a failed or cancelled save
+    // never deletes that one. When that cannot be checked, assume it exists.
+    const outputExisted = await pathExists(outPath).catch(() => true);
     const common = {
-      info: s.info, startS: s.start, endS: s.end, sound: s.sound, outPath, deleteFile, signal,
+      info: s.info, startS: s.start, endS: s.end, sound: s.sound, outPath, outputExisted, deleteFile, signal,
       onProgress: (f: number) => dispatch({ type: 'saveProgress', f }),
     };
-    if (mode === 'full') await runLossless(tauriRunner, common);
-    else await runSmall(tauriRunner, { ...common, encoder: encoder as H264Encoder, getSize: fileSize });
+    if (mode === 'full') {
+      await runLossless(tauriRunner, common);
+    } else {
+      // A cached encoder that stopped working (new graphics card, driver removed) is detected again, and the save is
+      // retried once with the encoder found instead.
+      await saveWithRedetect({
+        encoder: encoder as H264Encoder,
+        save: (enc) => runSmall(tauriRunner, { ...common, encoder: enc, getSize: fileSize }),
+        redetect: (failed) => redetectEncoder(tauriRunner, localStorage, failed),
+        onEncoderChanged: (enc) => { encoder = enc; },
+        signal,
+      });
+    }
     // The file is saved at this point. If its size cannot be read, still say so, just without the size.
     const bytes = await fileSize(outPath).catch(() => null);
     dispatch({ type: 'saveDone', outPath, bytes });
@@ -427,6 +470,10 @@ async function start(): Promise<void> {
   }
 
   void encoderReady.then((enc) => { encoder = enc; render(); });
+  // Closing the window during a save cancels it and waits (5 s at most) for it to delete its half-written file.
+  void onWindowClose(() => finishSaveBeforeClose(
+    saveAbort && saveRun ? { abort: () => saveAbort?.abort(), done: saveRun } : null,
+  )).catch(() => {});
   // A drop opens the file from any screen, replacing the open clip, except while a save runs.
   void onFileDrop((path) => { if (dropOpens(state)) void openFile(path); });
 

@@ -110,6 +110,15 @@ describe('buildSmallArgs', () => {
       expect(buildSmallArgs({ ...base, info: i, hwDecode: true })).not.toContain('-hwaccel');
     }
   });
+  it('canHwDecode: never for a rotated source (autorotate cannot turn CUDA frames)', () => {
+    for (const rotation of [90, 180, 270] as const) {
+      const i = info(); i.video.rotation = rotation;
+      expect(canHwDecode(i, 'h264_nvenc'), String(rotation)).toBe(false);
+      expect(buildSmallArgs({ ...base, info: i, hwDecode: true })).not.toContain('-hwaccel');
+    }
+    const i = info(); i.video.rotation = 0;
+    expect(canHwDecode(i, 'h264_nvenc')).toBe(true);
+  });
   it('no audio or sound off gives -an', () => {
     expect(buildSmallArgs({ ...base, info: info([]) })).toContain('-an');
     const off = buildSmallArgs({ ...base, info: info(), sound: false });
@@ -305,6 +314,19 @@ describe('runSmall cleanup never masks the real error (fake runner)', () => {
     await expect(runSmall(okRunner, p)).rejects.toMatchObject({ name: 'EngineError', code: 'failed' });
     expect(deleted).toEqual(['o.mp4']);
   });
+  it('never deletes an output that existed before the save (a file picked in the Save dialog to replace)', async () => {
+    const deleted: string[] = [];
+    const deleteFile = async (f: string) => { deleted.push(f); };
+    const bad: ProcessRunner = { run: async () => ({ code: 1, stdout: '', stderr: 'Conversion failed!' }) };
+    await expect(runSmall(bad, { ...base, outputExisted: true, getSize: async () => 1, deleteFile }))
+      .rejects.toMatchObject({ code: 'failed' });
+    const ac = new AbortController(); ac.abort();
+    await expect(runSmall(okRunner, { ...base, outputExisted: true, signal: ac.signal, getSize: async () => 1, deleteFile }))
+      .rejects.toMatchObject({ code: 'cancelled' });
+    await expect(runSmall(okRunner, { ...base, outputExisted: true, getSize: async () => 21e6, deleteFile }))
+      .rejects.toMatchObject({ code: 'oversize' });
+    expect(deleted).toEqual([]);
+  });
   it('a cancel before start with a throwing delete is still cancelled', async () => {
     const ac = new AbortController(); ac.abort();
     const p = { ...base, signal: ac.signal, getSize: async () => 1, deleteFile: (): Promise<void> => { throw new Error('x'); } };
@@ -387,6 +409,34 @@ describe.skipIf(!ffmpegAvailable())('runSmall (integration)', () => {
     expect(calls.map((c) => c.hw)).toEqual([true, false]);
     expect(calls[1].code).toBe(0);
     expect((await probe(nodeRunner, r.outPath)).video.pixFmt).toBe('yuv420p');
+  });
+
+  it('a portrait phone clip (90-degree display matrix) comes out portrait, not squashed, without trying GPU decode', async (ctx) => {
+    if (!encoder) return ctx.skip();
+    for (const rotation of ['90', '-90']) {
+      const src = `${TMP}/rot${rotation}.mp4`;
+      const g = await nodeRunner.run('ffmpeg', ['-v', 'error', '-display_rotation', rotation, '-i', `${FIX}/h264_aac.mp4`,
+        '-c', 'copy', '-y', src]);
+      expect(g.code).toBe(0);
+      const i = await probe(nodeRunner, src);
+      expect(i.video).toMatchObject({ width: 360, height: 640 });
+      const calls: boolean[] = [];
+      const rec: ProcessRunner = { run: async (b, a, o) => {
+        if (b === 'ffmpeg') calls.push(a.includes('-hwaccel'));
+        return nodeRunner.run(b, a, o);
+      } };
+      const out = `${TMP}/rot${rotation}_small.mp4`;
+      const r = await runSmall(rec, { info: i, startS: 0, endS: 3, sound: true, encoder, outPath: out,
+        getSize: async (f) => statSync(f).size, deleteFile: del });
+      expect(r.plan).toMatchObject({ width: 360, height: 640 });
+      expect(calls).toEqual([false]);
+      // Shown at 360x640: the frames themselves are portrait (ffmpeg turned them before scaling), square pixels.
+      const o = await probe(nodeRunner, out);
+      expect(o.video).toMatchObject({ width: 360, height: 640, rotation: 0 });
+      const sar = await nodeRunner.run('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries',
+        'stream=width,height,sample_aspect_ratio', '-of', 'csv=p=0', out]);
+      expect(sar.stdout.trim()).toMatch(/^360,640(,1:1|,N\/A)?$/);
+    }
   });
 
   it('cancel deletes partial output', async (ctx) => {

@@ -21,6 +21,23 @@ interface RawStream {
   color_space?: string;
   channels?: number;
   disposition?: { attached_pic?: number };
+  side_data_list?: { side_data_type?: string; rotation?: number }[];
+  tags?: { rotate?: string };
+}
+
+/**
+ * The stream's display rotation in 90-degree steps, anticlockwise: ffprobe 8/9 report it as the "rotation" of the
+ * "Display Matrix" side data; older builds only had the clockwise "rotate" tag. Anything that is not (within a
+ * hair of) a multiple of 90 counts as 0, as ffmpeg's autorotate only turns frames in 90-degree steps.
+ */
+function rotationOf(s: RawStream): 0 | 90 | 180 | 270 {
+  const side = s.side_data_list?.find((d) => d.side_data_type === 'Display Matrix')?.rotation;
+  const tagged = Number(s.tags?.rotate);
+  const deg = typeof side === 'number' && Number.isFinite(side) ? side
+    : Number.isFinite(tagged) && s.tags?.rotate !== undefined ? -tagged : 0;
+  const quarter = Math.round(deg / 90);
+  if (Math.abs(deg - quarter * 90) > 0.01) return 0;
+  return ((((quarter % 4) + 4) % 4) * 90) as 0 | 90 | 180 | 270;
 }
 
 function parseRate(s: string | undefined): number {
@@ -65,6 +82,10 @@ export function parseProbe(json: string, path: string): MediaInfo {
   // Some containers leave the format duration out (or N/A): fall back to the video stream's own duration.
   const durationS = positive(fmt.duration) ?? positive(v.duration);
   if (durationS === null) throw new EngineError('unreadable', 'ffprobe reported no duration');
+  // ffprobe's width and height are the coded size; a quarter turn shows them the other way round.
+  const rotation = rotationOf(v);
+  const [codedW, codedH] = [v.width ?? 0, v.height ?? 0];
+  const sideways = rotation === 90 || rotation === 270;
 
   return {
     path,
@@ -74,8 +95,9 @@ export function parseProbe(json: string, path: string): MediaInfo {
     video: {
       index: v.index,
       codec: v.codec_name ?? '',
-      width: v.width ?? 0,
-      height: v.height ?? 0,
+      width: sideways ? codedH : codedW,
+      height: sideways ? codedW : codedH,
+      rotation,
       fps,
       pixFmt: v.pix_fmt ?? '',
       bitDepth: bitDepthOf(v),

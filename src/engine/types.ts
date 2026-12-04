@@ -18,8 +18,18 @@ export interface MediaInfo {
   video: {
     index: number;
     codec: string;
+    /**
+     * The size the video is shown at, with its rotation applied: a portrait phone clip stored as 1920x1080 with a
+     * 90-degree display matrix is 1080x1920 here. ffmpeg rotates frames before -vf (autorotate), so every filter
+     * and every plan works in this size.
+     */
     width: number;
     height: number;
+    /**
+     * The display matrix rotation, anticlockwise as ffprobe reports it, in 90-degree steps (0 when absent or not a
+     * 90-degree step, which ffmpeg's autorotate leaves alone too). Absent means 0.
+     */
+    rotation?: 0 | 90 | 180 | 270;
     fps: number;
     pixFmt: string;
     bitDepth: 8 | 10 | 12;

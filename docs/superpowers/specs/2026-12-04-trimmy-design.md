@@ -108,6 +108,10 @@ Three states in one window. They match the mockup.
   on the screen moves when a save starts or ends, and everything except the
   progress card is dimmed like a disabled button (changed after build
   verification, 2026-12-04).
+- Closing the window while a save runs cancels the save and waits for it
+  to delete its half-written file, then closes. It never waits more than
+  5 s, so a save that will not stop never keeps the window open (changed
+  after final review, 2026-12-05).
 - The two save buttons' titles line up at the top even when their lines
   wrap differently, and their lines wrap so a single word is not left on a
   line of its own (changed after build verification, 2026-12-04).
@@ -145,7 +149,13 @@ Three states in one window. They match the mockup.
 - Saved next to the original: `<name> (trimmed).mp4` for full quality,
   `<name> (small).mp4` for small. If the name is taken, add ` 2`, ` 3`, and
   so on. Never overwrite.
-- If the folder isn't writable, show a normal Save As dialog.
+- If the folder isn't writable, show a normal Save As dialog. It offers MP4
+  only, and a name typed without `.mp4` gets `.mp4` added (if that name is
+  taken, the dialog opens again on it so Windows asks before replacing it).
+  Picking the video being trimmed is refused with "That's the video you're
+  trimming. Save it under another name." A cancelled or failed save deletes
+  its output only if the save created it, never a file the user chose to
+  replace. (changed after final review, 2026-12-05)
 - Output is always MP4 with faststart, so it plays inline on Discord and
   WhatsApp.
 
@@ -171,6 +181,9 @@ Three states in one window. They match the mockup.
   which sounds the same at two thirds of the size. (changed after build
   verification, 2026-12-04)
 - MKV/MOV input becomes MP4 output (rewrapped, not re-encoded).
+- A rotated video (a portrait phone clip, stored sideways with a rotation
+  in its display matrix) keeps that rotation, so it still plays upright
+  (changed after final review, 2026-12-05).
 - HEVC video is tagged `hvc1` in the MP4, not the muxer's default `hev1`,
   so Apple players, iOS and WhatsApp play it. The packets are unchanged.
   (changed after build verification, 2026-12-04)
@@ -190,6 +203,11 @@ Three states in one window. They match the mockup.
 - **Resolution**: the height is capped at 1080 and the aspect ratio kept.
   The owner's 3440×1440 becomes 2580×1080. Smaller sources are never
   upscaled.
+  Sizes are the size the video is shown at: a portrait phone clip stored
+  as 1920×1080 with a 90° rotation counts as 1080×1920 and becomes
+  608×1080, upright. ffmpeg turns the frames upright before scaling, which
+  the GPU decode path cannot do, so a rotated source is always decoded in
+  software (changed after final review, 2026-12-05).
 - **Frame rate**: capped at 60 (120 → 60).
 - **Too long for 1080p60**: if the bits per pixel would fall below what
   looks acceptable (the builder picks the threshold, roughly 0.02–0.03),
@@ -201,6 +219,12 @@ Three states in one window. They match the mockup.
   faststart. Use the GPU encoder when present (NVENC, then AMF, then QSV),
   otherwise Windows' built-in Media Foundation H.264 encoder. Detect
   encoders at startup with a 1-frame test encode, and cache the result.
+  If a small save then fails for a reason other than cancel, a full disk or
+  a file in use (the cached encoder may be gone after a graphics card or
+  driver change), the cache is dropped and encoders are detected again at
+  once; if a different one works, the save is retried once with it,
+  otherwise the usual error shows (changed after final review,
+  2026-12-05).
 - **Hitting the size**: compute the bitrate from the target, encode with
   VBR plus maxrate, check the result, and re-encode at
   `bitrate × target/actual × 0.97` if it's over. At most two retries, after
@@ -297,7 +321,12 @@ Decided parts:
 - **Distribution v1**: GitHub Releases with an NSIS installer and a portable
   zip, unsigned. The README explains the SmartScreen "More info → Run
   anyway" step. The installer adds Trimmy to Explorer's "Open with" list for
-  .mp4/.mkv/.mov without becoming the default player. Later: Microsoft Store
+  .mp4/.mkv/.mov without becoming the default player, and tells Explorer
+  the list changed so it updates without a restart. On an upgrade (a folder
+  that already holds `trimmy.exe` that isn't running) it first deletes the
+  old FFmpeg DLLs by their exact names (`avcodec-*.dll` and the rest), and
+  never deletes anything in a folder without `trimmy.exe` (changed after
+  final review, 2026-12-05). Later: Microsoft Store
   (MSIX, free signing), Scoop, winget.
 
 ## 6. Success checks

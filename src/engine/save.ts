@@ -18,9 +18,13 @@ async function discard(deleteFile: DeleteFile, path: string): Promise<void> {
   }
 }
 
-/** Deletes the partial output, then throws `e`. */
-const failer = (deleteFile: DeleteFile, outPath: string) => async (e: EngineError): Promise<never> => {
-  await discard(deleteFile, outPath);
+/**
+ * Deletes the partial output, then throws `e`. Only a file this save created is deleted: when `outputExisted` (the
+ * user picked an existing file to replace in the Save dialog) the file is left alone, as the save may have failed or
+ * been cancelled before ffmpeg ever opened it.
+ */
+const failer = (deleteFile: DeleteFile, outPath: string, outputExisted = false) => async (e: EngineError): Promise<never> => {
+  if (!outputExisted) await discard(deleteFile, outPath);
   throw e;
 };
 
@@ -55,10 +59,12 @@ export async function runLossless(
   p: {
     info: MediaInfo; startS: number; endS: number; sound: boolean; outPath: string;
     deleteFile: DeleteFile;
+    /** outPath was a file before this save started (see failer): it is never deleted. */
+    outputExisted?: boolean;
     onProgress?: (f: number) => void; signal?: AbortSignal;
   },
 ): Promise<{ outPath: string; startKfS: number }> {
-  const fail = failer(p.deleteFile, p.outPath);
+  const fail = failer(p.deleteFile, p.outPath, p.outputExisted);
   if (p.signal?.aborted) return fail(new EngineError('cancelled'));
 
   const startKfS = await findStartKeyframe(runner, p.info, p.startS);
@@ -88,10 +94,12 @@ export async function runSmall(
     info: MediaInfo; startS: number; endS: number; sound: boolean; encoder: H264Encoder; outPath: string;
     getSize: (path: string) => Promise<number>;
     deleteFile: DeleteFile;
+    /** outPath was a file before this save started (see failer): it is never deleted. */
+    outputExisted?: boolean;
     onProgress?: (f: number) => void; signal?: AbortSignal;
   },
 ): Promise<{ outPath: string; bytes: number; plan: SmallPlan }> {
-  const fail = failer(p.deleteFile, p.outPath);
+  const fail = failer(p.deleteFile, p.outPath, p.outputExisted);
   if (p.signal?.aborted) return fail(new EngineError('cancelled'));
 
   const durationS = p.endS - p.startS;
@@ -143,7 +151,7 @@ export async function runSmall(
     }
     if (attempt === MAX_RETRIES) return fail(new EngineError('oversize'));
     plan = { ...plan, videoKbps: Math.floor(plan.videoKbps * (SMALL.targetBytes / bytes) * 0.97) };
-    // The next attempt writes with -y, so a delete that fails here is harmless.
-    await discard(p.deleteFile, p.outPath);
+    // The next attempt writes with -y, so a delete that fails (or is skipped for a replaced file) is harmless.
+    if (!p.outputExisted) await discard(p.deleteFile, p.outPath);
   }
 }

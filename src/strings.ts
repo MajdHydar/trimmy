@@ -3,6 +3,7 @@ export const S = {
   appName: 'Trimmy',
   titleWithFile: 'Trimmy – {name}',
   videosFilter: 'Videos',
+  mp4Filter: 'MP4 video',
 
   dropHere: 'Drop a video here',
   chooseFile: 'Choose a file',
@@ -47,6 +48,8 @@ export const S = {
   diskFull: 'Not enough space on this drive.',
   inUse: 'The file is open in another app. Close it and try again.',
   saveFailed: "Couldn't save the file.",
+  // The Save dialog's choice was the video being trimmed.
+  sameAsSource: "That's the video you're trimming. Save it under another name.",
 } as const;
 
 /** Replaces each `{key}` in `template` with `vars[key]`. */

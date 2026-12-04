@@ -81,11 +81,40 @@ describe('capabilities/default.json', () => {
       'core:window:allow-set-title',
       'core:window:allow-show',
       'core:window:allow-set-focus',
+      // onCloseRequested destroys the window itself once its handler returns (src/platform/native.ts onWindowClose).
+      'core:window:allow-destroy',
       'dialog:default',
       'opener:allow-reveal-item-in-dir',
       { identifier: 'shell:allow-spawn', allow: sidecars },
       { identifier: 'shell:allow-kill', allow: sidecars },
     ]);
+  });
+});
+
+describe('closing the window during a save', () => {
+  const main = read('src/main.ts');
+  const ts = read('src/platform/native.ts');
+
+  it('waits for the cancelled save to delete its half-written file, and never stops the window closing', () => {
+    // The handler never throws and never calls preventDefault, so the API's destroy() always follows it.
+    expect(ts).toMatch(/getCurrentWindow\(\)\.onCloseRequested\(async \(\) => \{\s*await beforeClose\(\)\.catch\(\(\) => \{\}\);\s*\}\);/);
+    expect(ts).not.toContain('preventDefault');
+    expect(main).toMatch(/onWindowClose\(\(\) => finishSaveBeforeClose\(\s*saveAbort && saveRun \? \{ abort: \(\) => saveAbort\?\.abort\(\), done: saveRun \} : null,/);
+    // Every save goes through startSave, which records the run that closing waits for.
+    expect(main).toContain('save: startSave,');
+    expect(main).toMatch(/const run = save\(mode\);\s*saveRun = run;/);
+    expect(main.match(/\bsave\(m(ode)?\)/g)).toEqual(['save(mode)']);
+  });
+
+  it('the Save dialog offers MP4 only', () => {
+    expect(ts).toContain("save({ defaultPath, filters: [{ name: S.mp4Filter, extensions: ['mp4'] }] })");
+  });
+
+  it('a small save goes through saveWithRedetect and a picked output is checked against the source', () => {
+    expect(main).toContain('await saveWithRedetect({');
+    expect(main).toContain('redetect: (failed) => redetectEncoder(tauriRunner, localStorage, failed),');
+    expect(main).toMatch(/if \(samePath\(outPath, s\.info\.path\)\) \{\s*dispatch\(\{ type: 'saveFailed', message: S\.sameAsSource \}\);/);
+    expect(main).toContain('outPath, outputExisted, deleteFile, signal,');
   });
 });
 
@@ -117,16 +146,37 @@ describe('installer-hooks.nsh', () => {
     const pre = nsh.slice(nsh.indexOf('!macro NSIS_HOOK_PREINSTALL'), nsh.indexOf('!macroend'));
     expect(pre.startsWith('!macro NSIS_HOOK_PREINSTALL\n')).toBe(true);
     const deletes = pre.split('\n').map((l) => l.trim()).filter((l) => l.startsWith('Delete'));
-    expect(deletes).toEqual(['Delete "$INSTDIR\\av*.dll"', 'Delete "$INSTDIR\\sw*.dll"', 'Delete "$INSTDIR\\postproc*.dll"']);
+    // Only FFmpeg's own DLL names, never a broad av*.dll / sw*.dll that could match another program's files.
+    expect(deletes).toEqual(['avcodec', 'avdevice', 'avfilter', 'avformat', 'avutil', 'swresample', 'swscale', 'postproc']
+      .map((n) => `Delete "$INSTDIR\\${n}-*.dll"`));
+    // Only an upgrade: with no trimmy.exe in the folder (a fresh install, maybe into a folder such as D:\Tools that
+    // holds other programs) the hook jumps straight past every Delete.
+    expect(pre).toContain('IfFileExists "$INSTDIR\\trimmy.exe" 0 trimmy_dlls_done');
+    expect(pre).not.toContain('trimmy_dlls_unlocked');
     // A running trimmy.exe cannot be opened for writing: then the DLLs stay, so cancelling at the
     // "Trimmy is running" prompt that follows the hook leaves a working install.
     expect(pre).toContain('FileOpen $0 "$INSTDIR\\trimmy.exe" a');
+    expect(pre.indexOf('IfFileExists')).toBeLessThan(pre.indexOf('Delete'));
     expect(pre.indexOf('IfErrors trimmy_dlls_done')).toBeLessThan(pre.indexOf('Delete'));
     expect(pre.indexOf('trimmy_dlls_done:')).toBeGreaterThan(pre.lastIndexOf('Delete'));
+    // No other label sits between the checks and the deletes, so nothing can jump into them.
+    expect(pre.slice(0, pre.lastIndexOf('Delete')).match(/^\s*\w+:\s*$/m)).toBeNull();
     expect(pre).not.toMatch(/RMDir|Delete\s+(\/REBOOTOK\s+)?"\$INSTDIR\\\*/);
     // Exactly the hooks Tauri's NSIS template knows, each once.
     const hooks = [...nsh.matchAll(/^!macro (\w+)/gm)].map((m) => m[1]);
     expect(hooks).toEqual(['NSIS_HOOK_PREINSTALL', 'NSIS_HOOK_POSTINSTALL', 'NSIS_HOOK_POSTUNINSTALL']);
+  });
+
+  it('tells Explorer the associations changed after install and uninstall, so Open with updates at once', () => {
+    const notify = "System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'";
+    const post = nsh.slice(nsh.indexOf('!macro NSIS_HOOK_POSTINSTALL'), nsh.indexOf('!macro NSIS_HOOK_POSTUNINSTALL'));
+    const un = nsh.slice(nsh.indexOf('!macro NSIS_HOOK_POSTUNINSTALL'));
+    for (const hook of [post, un]) {
+      expect(hook.split(notify)).toHaveLength(2);
+      // After the last registry change of that hook.
+      expect(hook.indexOf(notify)).toBeGreaterThan(hook.lastIndexOf('OpenWithProgids'));
+      expect(hook.indexOf(notify)).toBeLessThan(hook.indexOf('!macroend'));
+    }
   });
 
   it('never touches the default value of a file type', () => {

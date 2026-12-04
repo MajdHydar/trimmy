@@ -152,6 +152,22 @@ describe.skipIf(!ffmpegAvailable())('runLossless (integration)', () => {
     expect(Math.abs(o.durationS - i.durationS)).toBeLessThanOrEqual(0.05);
   });
 
+  it('a portrait phone clip keeps its display matrix, so it still plays upright', async () => {
+    for (const rotation of ['90', '-90']) {
+      const src = `${TMP}/rot${rotation}.mp4`;
+      const g = await nodeRunner.run('ffmpeg', ['-v', 'error', '-display_rotation', rotation, '-i', `${FIX}/h264_aac.mp4`,
+        '-c', 'copy', '-y', src]);
+      expect(g.code).toBe(0);
+      const i = await probe(nodeRunner, src);
+      const out = `${TMP}/rot${rotation}_full.mp4`;
+      for (const sound of [true, false]) {
+        await runLossless(nodeRunner, { info: i, startS: 1, endS: 4, sound, outPath: out, deleteFile: del });
+        const o = await probe(nodeRunner, out);
+        expect(o.video, `${rotation} sound ${sound}`).toMatchObject({ width: 360, height: 640, rotation: i.video.rotation });
+      }
+    }
+  });
+
   it('keeps two audio tracks', async () => {
     const i = await probe(nodeRunner, `${FIX}/h264_2audio.mp4`);
     const out = `${TMP}/two.mp4`;
@@ -335,6 +351,16 @@ describe('runLossless when the runner rejects (fake runner)', () => {
   it('a throwing delete never masks the runner failure', async () => {
     await expect(runLossless(rejecting() as never, { ...base, deleteFile: (): Promise<void> => { throw new Error('x'); } }))
       .rejects.toMatchObject({ name: 'EngineError', code: 'failed' });
+  });
+  it('never deletes an output that existed before the save (a file picked in the Save dialog to replace)', async () => {
+    const deleted: string[] = [];
+    const deleteFile = async (f: string) => { deleted.push(f); };
+    await expect(runLossless(rejecting() as never, { ...base, outputExisted: true, deleteFile }))
+      .rejects.toMatchObject({ code: 'failed' });
+    const ac = new AbortController(); ac.abort();
+    await expect(runLossless(rejecting() as never, { ...base, outputExisted: true, signal: ac.signal, deleteFile }))
+      .rejects.toMatchObject({ code: 'cancelled' });
+    expect(deleted).toEqual([]);
   });
 });
 
