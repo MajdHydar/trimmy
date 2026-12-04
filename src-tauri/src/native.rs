@@ -1,5 +1,5 @@
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use windows::UI::Color;
 use windows::UI::ViewManagement::{UIColorType, UISettings};
@@ -107,12 +107,17 @@ pub fn dir_writable(dir: String) -> bool {
     created
 }
 
-/// `%TEMP%\Trimmy[\sub]`, created if missing.
+/// `%TEMP%\Trimmy[\sub]`, created if missing. `sub` must be a plain relative path
+/// (no drive, root, `.` or `..`), so the result never leaves `%TEMP%\Trimmy`.
 #[tauri::command]
 pub fn temp_dir(sub: Option<String>) -> Result<String, String> {
     let mut dir = std::env::temp_dir().join("Trimmy");
     if let Some(s) = sub {
-        dir.push(s);
+        let rel = Path::new(&s);
+        if s.is_empty() || !rel.components().all(|c| matches!(c, Component::Normal(_))) {
+            return Err(format!("temp_dir: invalid sub-folder {s:?}"));
+        }
+        dir.push(rel);
     }
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     Ok(dir.to_string_lossy().into_owned())
@@ -133,5 +138,21 @@ mod tests {
         let p = std::env::temp_dir().join("trimmy-test-definitely-missing.mp4");
         let _ = std::fs::remove_file(&p);
         assert_eq!(delete_file(p.to_string_lossy().into_owned()), Ok(()));
+    }
+
+    #[test]
+    fn temp_dir_rejects_subs_that_leave_trimmy_temp() {
+        for bad in ["", "..", r"..\escape", r"a\..\..\b", ".", r"C:\Windows", r"\rooted", "C:rel", r"\\server\share"] {
+            assert!(temp_dir(Some(bad.to_string())).is_err(), "accepted {bad:?}");
+        }
+    }
+
+    #[test]
+    fn temp_dir_accepts_a_plain_sub() {
+        let root = std::env::temp_dir().join("Trimmy");
+        let dir = temp_dir(Some(r"trimmy-test-sub\nested".to_string())).unwrap();
+        assert!(Path::new(&dir).starts_with(&root));
+        assert!(Path::new(&dir).is_dir());
+        let _ = std::fs::remove_dir_all(root.join("trimmy-test-sub"));
     }
 }

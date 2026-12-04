@@ -68,3 +68,11 @@ jobs:
             src-tauri/target/release/bundle/nsis/*.exe
             Trimmy-portable.zip
           if-no-files-found: error
+
+      # The lockfile cargo resolved in this run, so it can be committed as src-tauri/Cargo.lock.
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: cargo-lock
+          path: src-tauri/Cargo.lock
+          if-no-files-found: warn
