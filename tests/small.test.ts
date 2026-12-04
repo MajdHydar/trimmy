@@ -345,8 +345,9 @@ describe.skipIf(!ffmpegAvailable())('runSmall (integration)', () => {
       outPath: `${TMP}/noaudio_small.mp4`, getSize: async (p) => statSync(p).size, deleteFile: del });
     expect(r.plan.videoKbps).toBeLessThanOrEqual(Math.floor(i.video.bitrateBps! / 1000));
     // Same length, so the file can only exceed the source by the encoder's rate-control slack on a 6 s clip (NVENC
-    // wrote 368,132 bytes against the source's 337,137, 1.09x; before the cap it wrote 3,499,284).
-    expect(r.bytes).toBeLessThanOrEqual(statSync(src).size * 1.3);
+    // wrote 368,132 bytes against the source's 337,137, 1.09x; Media Foundation on the CI runner wrote 478,851, 1.42x;
+    // before the cap it wrote 3,499,284, 10.4x). 2x leaves room for encoder slack and still catches the old bug.
+    expect(r.bytes).toBeLessThanOrEqual(statSync(src).size * 2);
   });
 
   for (const name of ['hevc10_hdr_opus.mkv', 'hdr_untagged_primaries.mkv']) {
