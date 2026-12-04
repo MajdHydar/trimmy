@@ -134,19 +134,20 @@ describe.skipIf(!ffmpegAvailable())('runLossless (integration)', () => {
     expect(o.audio[0].codec).toBe('aac');
   });
 
-  it('mixed AAC + Opus: the AAC track is copied bit for bit, only the Opus track is converted', async () => {
-    const src = `${TMP}/aac_opus.mkv`;
+  it('mixed AAC + PCM: the AAC track is copied bit for bit, only the PCM track is converted', async () => {
+    // Built only from stream copy and FFmpeg's native encoders, so it runs on the LGPL build CI and the app use
+    // (that build has no libx264).
+    const src = `${TMP}/aac_pcm.mkv`;
     const g = await nodeRunner.run('ffmpeg', ['-v', 'error',
-      '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=30:duration=4',
+      '-i', `${FIX}/h264_aac.mp4`,
       '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4',
       '-f', 'lavfi', '-i', 'sine=frequency=880:duration=4',
-      '-map', '0:v', '-map', '1:a', '-map', '2:a',
-      '-c:v', 'libx264', '-g', '30', '-pix_fmt', 'yuv420p',
-      '-c:a:0', 'aac', '-b:a:0', '96k', '-c:a:1', 'libopus', '-shortest', '-y', src]);
+      '-map', '0:v:0', '-map', '1:a', '-map', '2:a', '-t', '4',
+      '-c:v', 'copy', '-c:a:0', 'aac', '-b:a:0', '96k', '-c:a:1', 'pcm_s16le', '-y', src]);
     expect(g.code, g.stderr).toBe(0);
     const i = await probe(nodeRunner, src);
-    expect(i.audio.map((a) => a.codec)).toEqual(['aac', 'opus']);
-    const out = `${TMP}/aac_opus.mp4`;
+    expect(i.audio.map((a) => a.codec)).toEqual(['aac', 'pcm_s16le']);
+    const out = `${TMP}/aac_pcm.mp4`;
     await runLossless(nodeRunner, { info: i, startS: 0, endS: i.durationS, sound: true, outPath: out, deleteFile: del });
     const o = await probe(nodeRunner, out);
     expect(o.audio.map((a) => a.codec)).toEqual(['aac', 'aac']);

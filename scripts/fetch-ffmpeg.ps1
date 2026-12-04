@@ -44,7 +44,7 @@ function Invoke-Ffmpeg([string[]]$arguments) {
 }
 
 $encoders = Invoke-Ffmpeg @('-hide_banner', '-encoders')
-$missing = @('h264_nvenc', 'h264_amf', 'h264_qsv', 'h264_mf', 'libvpx-vp9') |
+$missing = @('h264_nvenc', 'h264_amf', 'h264_qsv', 'h264_mf', 'libvpx-vp9', 'libopus') |
   Where-Object { $encoders -notmatch "\s$([regex]::Escape($_))\s" }
 if ($missing) { throw "FFmpeg build lacks encoders: $($missing -join ', ')" }
 $filters = Invoke-Ffmpeg @('-hide_banner', '-filters')
