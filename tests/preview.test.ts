@@ -5,8 +5,8 @@ import { nodeRunner, ffmpegAvailable } from './helpers/nodeRunner';
 import { probe } from '../src/engine/probe';
 import { toneMapFilter } from '../src/engine/hdr';
 import {
-  joinPath, makeProxy, makeThumbnails, needsProxy, previewFiles, previewMime, proxyArgs, THUMB_COUNT, thumbnailArgs,
-  thumbnailTimes, tidyPreviewFiles,
+  joinPath, makeProxy, makeThumbnails, needsProxy, previewFiles, previewMime, proxyArgs, proxyOnPlaybackError,
+  THUMB_COUNT, thumbnailArgs, thumbnailTimes, tidyPreviewFiles,
 } from '../src/engine/preview';
 import type { MediaInfo, ProcessRunner, RunResult } from '../src/engine/types';
 
@@ -70,6 +70,19 @@ describe('previewMime for webm codecs in Matroska', () => {
     expect(previewMime(webm('av1', ['opus', 'opus']))).toBe('video/webm; codecs="av01.0.08M.08,opus"');
   });
   it('vp9 with AAC audio is not webm', () => expect(previewMime(webm('vp9', ['aac']))).toBe('video/x-matroska'));
+});
+
+describe('proxyOnPlaybackError (the webview said it can play the file, then could not)', () => {
+  const webm = info('vp9', { container: 'matroska,webm' });
+  it('makes the proxy when the original was shown and no proxy was tried', () => {
+    expect(proxyOnPlaybackError(webm, webm.path, false)).toBe(true);
+  });
+  it('only once: never after a proxy was tried for this clip (made, or failed at open)', () => {
+    expect(proxyOnPlaybackError(webm, webm.path, true)).toBe(false);
+  });
+  it('never for an error on the proxy itself', () => {
+    expect(proxyOnPlaybackError(webm, 'C:\\Temp\\trimmy\\ab12\\preview.mp4', false)).toBe(false);
+  });
 });
 
 describe('thumbnailTimes', () => {

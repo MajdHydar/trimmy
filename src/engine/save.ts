@@ -1,11 +1,11 @@
-import { failureFromStderr } from './probe';
+import { classifyFailure, failureFromStderr } from './probe';
 import { findStartKeyframe } from './keyframes';
 import { buildLosslessArgs } from './lossless';
 import { parseProgress } from './progress';
 import { buildSmallArgs, canHwDecode } from './small';
 import { FIRST_PASS, planSmall, SMALL, type SmallPlan } from './sizing';
 import type { H264Encoder } from './encoders';
-import { EngineError, type MediaInfo, type ProcessRunner } from './types';
+import { EngineError, type MediaInfo, type ProcessRunner, type RunOptions, type RunResult } from './types';
 
 type DeleteFile = (path: string) => Promise<void>;
 
@@ -24,6 +24,25 @@ const failer = (deleteFile: DeleteFile, outPath: string) => async (e: EngineErro
   throw e;
 };
 
+/**
+ * Runs ffmpeg. A runner that rejects instead of resolving (the process could not start, or its output could not be
+ * read and it was killed) becomes EngineError('cancelled') if the save was cancelled meanwhile, else 'failed', so
+ * the caller's fail() can delete whatever the run had written.
+ */
+async function runFfmpeg(runner: ProcessRunner, args: string[], opts: RunOptions): Promise<RunResult> {
+  try {
+    return await runner.run('ffmpeg', args, opts);
+  } catch (e) {
+    if (opts.signal?.aborted) throw new EngineError('cancelled');
+    throw new EngineError('failed', `ffmpeg did not run to the end: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+/** Whether a failed GPU-decode run is worth repeating in software: not when the disk is full or the output in use. */
+function gpuDecodeMayHaveFailed(stderr: string): boolean {
+  return classifyFailure(stderr) === 'failed';
+}
+
 export async function runLossless(
   runner: ProcessRunner,
   p: {
@@ -39,13 +58,18 @@ export async function runLossless(
   const args = buildLosslessArgs({ info: p.info, outPath: p.outPath, startKfS, endS: p.endS, sound: p.sound });
   const totalS = p.endS - startKfS;
 
-  const r = await runner.run('ffmpeg', args, {
-    signal: p.signal,
-    onStdoutLine: (line) => {
-      const f = parseProgress(line, totalS);
-      if (f !== null) p.onProgress?.(f);
-    },
-  });
+  let r: RunResult;
+  try {
+    r = await runFfmpeg(runner, args, {
+      signal: p.signal,
+      onStdoutLine: (line) => {
+        const f = parseProgress(line, totalS);
+        if (f !== null) p.onProgress?.(f);
+      },
+    });
+  } catch (e) {
+    return fail(e as EngineError);
+  }
   if (p.signal?.aborted) return fail(new EngineError('cancelled'));
   if (r.code !== 0) return fail(failureFromStderr(r.stderr));
   return { outPath: p.outPath, startKfS };
@@ -73,7 +97,7 @@ export async function runSmall(
   // GPU decode is tried first where it applies; once it fails it stays off for the rest of this save.
   let hwDecode = canHwDecode(p.info, p.encoder);
   for (let attempt = 0; ; attempt++) {
-    const encode = (hw: boolean) => runner.run('ffmpeg', buildSmallArgs({
+    const encode = (hw: boolean) => runFfmpeg(runner, buildSmallArgs({
       info: p.info, outPath: p.outPath, startS: p.startS, endS: p.endS, plan, encoder: p.encoder, sound, hwDecode: hw,
     }), {
       signal: p.signal,
@@ -83,12 +107,20 @@ export async function runSmall(
         p.onProgress?.(attempt === 0 ? f * 0.8 : 0.8 + f * 0.2);
       },
     });
-    let r = await encode(hwDecode);
-    if (hwDecode && r.code !== 0 && !p.signal?.aborted) {
+    let r: RunResult;
+    try {
+      r = await encode(hwDecode);
       // The GPU could not decode this source (codec, profile or driver): the same pass in software. Its -y
-      // overwrites whatever the failed run left.
-      hwDecode = false;
-      r = await encode(false);
+      // overwrites whatever the failed run left. A full disk or an output file in use would fail the same way in
+      // software, so those are reported at once. A GPU decode failure has no telling message of its own (an
+      // unsupported codec shows up as "Error reinitializing filters" / "Function not implemented" from the CUDA
+      // filter chain), so everything that is not one of those two counts as one.
+      if (hwDecode && r.code !== 0 && !p.signal?.aborted && gpuDecodeMayHaveFailed(r.stderr)) {
+        hwDecode = false;
+        r = await encode(false);
+      }
+    } catch (e) {
+      return fail(e as EngineError);
     }
     if (p.signal?.aborted) return fail(new EngineError('cancelled'));
     if (r.code !== 0) return fail(failureFromStderr(r.stderr));

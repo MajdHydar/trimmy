@@ -8,7 +8,9 @@ import { DEFAULT_ACCENTS, loadAccents, loadMica } from './app/theme';
 import type { H264Encoder } from './engine/encoders';
 import { findStartKeyframe } from './engine/keyframes';
 import { outputPath } from './engine/naming';
-import { makeProxy, makeThumbnails, needsProxy, THUMB_COUNT, tidyPreviewFiles } from './engine/preview';
+import {
+  makeProxy, makeThumbnails, needsProxy, proxyOnPlaybackError, THUMB_COUNT, tidyPreviewFiles,
+} from './engine/preview';
 import { probe } from './engine/probe';
 import { runLossless, runSmall } from './engine/save';
 import { EngineError, type EngineErrorCode } from './engine/types';
@@ -34,6 +36,7 @@ let keyframe: { info: Trim['info']; startS: number; keyframeS: number } | null =
 let keyframeTimer: number | undefined;
 let keyframeAbort: AbortController | null = null; // the running keyframe ffprobe, killed when superseded or closed
 let keyframePending: KeyframeTarget<Trim['info']> | null = null; // what the scheduled or running search is for
+let keyframeFailed: KeyframeTarget<Trim['info']> | null = null; // the last search that failed; not retried as is
 
 // ---------- theme ----------
 
@@ -122,6 +125,7 @@ function render(): void {
         unmount();
         trimView = new TrimView(state, {
           url: fileUrl, dispatch, save: (m) => void save(m), cancelSave: () => saveAbort?.abort(), close: closeVideo,
+          previewFailed,
         });
         root.append(trimView.el);
       } else if (mounted) {
@@ -157,20 +161,25 @@ function watchKeyframe(): void {
   if (state.kind !== 'trim') return;
   const { info, start } = state;
   const want = { info, startS: start };
-  // Only a new start (or clip) restarts the search; other changes (end handle, sound, progress) leave it running.
-  const plan = keyframePlan(want, keyframe, keyframePending);
+  // Only a new start (or clip) restarts the search; other changes (end handle, sound, progress) leave it running,
+  // and a start whose search failed is not searched again until the start or the clip changes.
+  const plan = keyframePlan(want, keyframe, keyframePending, keyframeFailed);
   if (plan === 'keep') return;
   stopKeyframe();
   if (plan === 'stop') return;
+  keyframeFailed = null;
   keyframePending = want;
   keyframeTimer = window.setTimeout(() => {
     const ac = new AbortController();
     keyframeAbort = ac;
     findStartKeyframe(tauriRunner, info, start, ac.signal).then((keyframeS) => {
       if (ac.signal.aborted) return; // an abandoned search must not overwrite a newer answer
-      keyframe ={ info, startS: start, keyframeS };
+      keyframe = { info, startS: start, keyframeS };
       if (state.kind === 'trim' && state.info === info && state.start === start) render();
-    }).catch(() => {}).finally(() => {
+    }).catch(() => {
+      // A real failure (not a superseded or closed search) is remembered, so the next dispatch does not rerun it.
+      if (!ac.signal.aborted) keyframeFailed = want;
+    }).finally(() => {
       if (keyframeAbort === ac) {
         keyframeAbort = null;
         keyframePending = null;
@@ -198,8 +207,11 @@ const canPlay = (mime: string) => document.createElement('video').canPlayType(mi
  * Background work for the open clip: the preview copy and thumbnails in its cache folder. Closing or replacing the
  * clip aborts it (killing its ffmpeg runs), waits for those runs to stop, then deletes the cache files.
  * `key` is the cache folder's id (one folder per source file), claimed as soon as the probe succeeds.
+ * `proxyTried` is set once a preview copy has been attempted for this clip, at open or after a playback error.
  */
-interface Session { abort: AbortController; key: string | null; dir: string | null; tasks: Promise<unknown>[] }
+interface Session {
+  abort: AbortController; key: string | null; dir: string | null; tasks: Promise<unknown>[]; proxyTried: boolean;
+}
 let session: Session | null = null;
 const TIDY_WAIT_MS = 3000;
 /** Per cache folder: settles once every ended session's runs in it have stopped and its files are tidied. */
@@ -229,12 +241,13 @@ function endSession(): void {
 async function openFile(path: string): Promise<void> {
   if (!dropOpens(state)) return;
   endSession();
-  const mine: Session = { abort: new AbortController(), key: null, dir: null, tasks: [] };
+  const mine: Session = { abort: new AbortController(), key: null, dir: null, tasks: [], proxyTried: false };
   session = mine;
   const live = () => session === mine;
   const { signal } = mine.abort;
   preparing = false;
   keyframe = null;
+  keyframeFailed = null;
   dispatch({ type: 'open', path });
   try {
     const info = await probe(tauriRunner, path);
@@ -255,6 +268,7 @@ async function openFile(path: string): Promise<void> {
     if (!live()) return;
     let previewPath = path;
     if (needsProxy(info, canPlay)) {
+      mine.proxyTried = true;
       preparing = true;
       render();
       const enc = await encoderReady;
@@ -284,6 +298,26 @@ async function openFile(path: string): Promise<void> {
   }
 }
 
+/**
+ * The webview said it could play the original (canPlayType), then failed on it: make the preview copy after all,
+ * once per clip, as background work of the clip's session. A late error from a clip already closed or replaced, or
+ * a proxy that finishes after that, is ignored.
+ */
+function previewFailed(info: Trim['info']): void {
+  const mine = session;
+  const t = trimOf(state);
+  if (!mine || !mine.dir || !t || t.info !== info || !proxyOnPlaybackError(info, t.previewPath, mine.proxyTried)) return;
+  mine.proxyTried = true;
+  const dir = mine.dir;
+  const live = () => session === mine && trimOf(state)?.info === info;
+  // makeProxy never rejects; on failure the original stays (saving works without a preview).
+  const run = encoderReady.then((enc) => (live() ? makeProxy(tauriRunner, info, dir, enc, mine.abort.signal) : null));
+  mine.tasks.push(run);
+  void run.then((proxy) => {
+    if (proxy && live()) dispatch({ type: 'previewReady', previewPath: proxy });
+  });
+}
+
 /** The X on the preview, Cancel while the preview is prepared, and Trim another: back to the empty screen. */
 function closeVideo(): void {
   if (!canClose(state)) return;
@@ -291,6 +325,7 @@ function closeVideo(): void {
   endSession();
   preparing = false;
   keyframe = null;
+  keyframeFailed = null;
   focusChoose = true;
   dispatch({ type: 'reset' });
 }

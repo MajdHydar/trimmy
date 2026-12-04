@@ -34,15 +34,30 @@ describe('release.yml', () => {
     expect(yml.match(/contents: write/g)).toHaveLength(1);
   });
 
+  const CHECKOUT = '    steps:\n      - uses: actions/checkout@v7\n';
+
   it('runs exactly the same build steps as build.yml', () => {
+    // Both start with the same checkout; everything build.yml does after it, release.yml does too, unchanged.
+    expect(build).toContain(CHECKOUT);
+    expect(yml).toContain(CHECKOUT);
+    const afterCheckout = build.indexOf(CHECKOUT) + CHECKOUT.length;
     const shared = build.slice(
-      build.indexOf('    steps:\n') + '    steps:\n'.length,
+      build.indexOf('      - ', afterCheckout),
       build.indexOf('      - uses: actions/upload-artifact'),
     );
-    expect(shared).toContain('- uses: actions/checkout@');
+    expect(shared.startsWith('      - uses: actions/setup-node@')).toBe(true);
     expect(shared).toContain('- name: Assemble portable zip');
     expect(shared.trimEnd().length).toBeGreaterThan(500);
     expect(yml).toContain(shared);
+  });
+
+  it('builds with the committed Cargo.lock', () => {
+    for (const f of [build, yml]) {
+      expect(step(f, 'Rust tests')).toContain('run: cargo test --manifest-path src-tauri/Cargo.toml --locked\n');
+      expect(step(f, 'Build installer')).toContain('run: npx tauri build -- --locked\n');
+      expect(f).not.toContain('name: cargo-lock');
+    }
+    expect(read('src-tauri/Cargo.lock')).toMatch(/^name = "trimmy"$/m);
   });
 
   it('proves the shared FFmpeg runs from the app folder and the installer stays under 80 MB', () => {
@@ -100,9 +115,19 @@ describe('release.yml', () => {
     expect(yml).not.toMatch(/\$\{\{\s*github\.ref_name/); // the tag goes in through the environment
   });
 
-  it('checks the tag against the app version', () => {
-    expect(step(yml, 'Check the tag matches the app version'))
-      .toContain('if ($env:GITHUB_REF_NAME -ne "v$version")');
+  it('checks the tag against every version field first, right after checkout', () => {
+    const check = step(yml, 'Check the tag matches the app version');
+    const firstAfterCheckout = yml.indexOf('\n      - ', yml.indexOf(CHECKOUT) + CHECKOUT.length) + 1;
+    expect(yml.indexOf(check)).toBe(firstAfterCheckout);
+    expect(check).toContain('if ($env:GITHUB_REF_NAME -ne "v$version")');
+    for (const file of ['src-tauri/tauri.conf.json', 'package.json', 'src-tauri/Cargo.toml']) {
+      expect(check).toContain(`'${file}' = `);
+      expect(check).toContain(`Get-Content -Raw ${file}`);
+    }
+    expect(check).toContain('foreach ($file in $versions.Keys)');
+    // The three files agree today, so a matching tag passes.
+    const cargo = /^\[package\][^[]*?^version\s*=\s*"([^"]+)"/ms.exec(read('src-tauri/Cargo.toml'));
+    expect(new Set([json('package.json').version, json('src-tauri/tauri.conf.json').version, cargo?.[1]]).size).toBe(1);
   });
 });
 

@@ -19,10 +19,25 @@ jobs:
       run:
         shell: pwsh
     steps:
-      # The steps from here to "Assemble portable zip" are copied from build.yml.
-      # Keep them identical: tests/release.test.ts fails if the two files drift apart.
       - uses: actions/checkout@v7
 
+      # Release-only, and first, so a tag that does not match the app version fails before the build.
+      - name: Check the tag matches the app version
+        run: |
+          $versions = [ordered]@{
+            'src-tauri/tauri.conf.json' = (Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json).version
+            'package.json' = (Get-Content -Raw package.json | ConvertFrom-Json).version
+            'src-tauri/Cargo.toml' = [regex]::Match((Get-Content -Raw src-tauri/Cargo.toml), '(?ms)^\[package\][^\[]*?^version\s*=\s*"([^"]+)"').Groups[1].Value
+          }
+          foreach ($file in $versions.Keys) {
+            $version = $versions[$file]
+            if ($env:GITHUB_REF_NAME -ne "v$version") {
+              throw "Tag $env:GITHUB_REF_NAME does not match version '$version' in $file"
+            }
+          }
+
+      # The steps from here to "Assemble portable zip" are copied from build.yml (everything after its checkout).
+      # Keep them identical: tests/release.test.ts fails if the two files drift apart.
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -44,11 +59,13 @@ jobs:
 
       - run: npm run build
 
+      # --locked: build exactly the committed src-tauri/Cargo.lock, and fail if Cargo.toml no longer matches it.
       - name: Rust tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked
 
+      # Arguments after -- go to `cargo build`.
       - name: Build installer
-        run: npx tauri build
+        run: npx tauri build -- --locked
 
       # FFmpeg is the shared LGPL build: ffmpeg.exe and ffprobe.exe load the FFmpeg DLLs from their
       # own folder. tauri-build copies the sidecars and the DLLs (bundle.resources) next to
@@ -85,13 +102,6 @@ jobs:
           Compress-Archive -Path "$stage/*" -DestinationPath Trimmy-portable.zip -Force
 
       # Release-only steps.
-
-      - name: Check the tag matches the app version
-        run: |
-          $version = (Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json).version
-          if ($env:GITHUB_REF_NAME -ne "v$version") {
-            throw "Tag $env:GITHUB_REF_NAME does not match version $version in src-tauri/tauri.conf.json"
-          }
 
       - name: Download FFmpeg source
         run: |
