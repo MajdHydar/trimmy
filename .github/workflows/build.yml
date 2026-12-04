@@ -10,6 +10,8 @@ jobs:
     defaults:
       run:
         shell: pwsh
+    # release.yml runs a copy of these steps (up to "Assemble portable zip").
+    # Change both files together: tests/release.test.ts fails if they drift apart.
     steps:
       - uses: actions/checkout@v7
 

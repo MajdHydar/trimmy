@@ -1,0 +1,129 @@
+name: release
+
+# Builds Trimmy from a version tag and creates a draft GitHub Release.
+# Publishing the draft is done by hand.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      # The steps from here to "Assemble portable zip" are copied from build.yml.
+      # Keep them identical: tests/release.test.ts fails if the two files drift apart.
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+
+      - name: Fetch pinned FFmpeg
+        run: pwsh scripts/fetch-ffmpeg.ps1
+
+      - name: Engine tests
+        run: npm test
+        env:
+          TRIMMY_FFMPEG_DIR: ${{ github.workspace }}\.ffmpeg\bin
+
+      - run: npm run build
+
+      - name: Rust tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Build installer
+        run: npx tauri build
+
+      - name: Assemble portable zip
+        run: |
+          $release = 'src-tauri/target/release'
+          $stage = 'portable'
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item "$release/trimmy.exe" $stage
+          foreach ($name in 'ffmpeg', 'ffprobe') {
+            $beside = "$release/$name.exe"
+            if (Test-Path $beside) {
+              Copy-Item $beside $stage
+            } else {
+              Write-Host "$name.exe is not beside trimmy.exe; copying from src-tauri/binaries"
+              Copy-Item "src-tauri/binaries/$name-x86_64-pc-windows-msvc.exe" "$stage/$name.exe"
+            }
+          }
+          Copy-Item -Recurse src-tauri/LICENSES "$stage/LICENSES"
+          Copy-Item LICENSE $stage
+          Compress-Archive -Path "$stage/*" -DestinationPath Trimmy-portable.zip -Force
+
+      # Release-only steps.
+
+      - name: Check the tag matches the app version
+        run: |
+          $version = (Get-Content -Raw src-tauri/tauri.conf.json | ConvertFrom-Json).version
+          if ($env:GITHUB_REF_NAME -ne "v$version") {
+            throw "Tag $env:GITHUB_REF_NAME does not match version $version in src-tauri/tauri.conf.json"
+          }
+
+      - name: Download FFmpeg source
+        run: |
+          # Same pin file as scripts/fetch-ffmpeg.ps1, so the source matches the bundled binaries.
+          $pin = Get-Content -Raw scripts/ffmpeg-pin.json | ConvertFrom-Json
+          $source = Get-Content -Raw src-tauri/LICENSES/FFMPEG-SOURCE.txt
+          if ($source -notmatch [regex]::Escape($pin.commit)) { throw "FFMPEG-SOURCE.txt does not name commit $($pin.commit)" }
+          $archive = "ffmpeg-source-$($pin.commit).tar.gz"
+          Invoke-WebRequest -Uri "https://github.com/FFmpeg/FFmpeg/archive/$($pin.commit).tar.gz" -OutFile $archive
+          $entries = tar -tzf $archive
+          if ($LASTEXITCODE -ne 0) { throw "$archive is not a readable tar.gz" }
+          if ($entries[0] -ne "FFmpeg-$($pin.commit)/") { throw "Unexpected top folder in ${archive}: $($entries[0])" }
+
+      - name: Collect release files
+        run: |
+          $pin = Get-Content -Raw scripts/ffmpeg-pin.json | ConvertFrom-Json
+          $out = 'release-files'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $installers = @(Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe)
+          if ($installers.Count -ne 1) { throw "Expected one NSIS installer, found $($installers.Count)" }
+          Copy-Item -LiteralPath $installers[0].FullName -Destination $out
+          Copy-Item Trimmy-portable.zip $out
+          $ffmpegTexts = @(Get-ChildItem src-tauri/LICENSES/FFMPEG-*.txt)
+          if ($ffmpegTexts.Count -ne 3) { throw "Expected three FFMPEG-*.txt files, found $($ffmpegTexts.Count)" }
+          $ffmpegTexts | Copy-Item -Destination $out
+          Copy-Item LICENSES/THIRD-PARTY.md $out
+          Copy-Item "ffmpeg-source-$($pin.commit).tar.gz" $out
+          $sums = Get-ChildItem $out -File | Sort-Object Name | ForEach-Object {
+            "$((Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant())  $($_.Name)"
+          }
+          [IO.File]::WriteAllText((Join-Path $PWD "$out/SHA256SUMS.txt"), ($sums -join "`n") + "`n")
+          Get-Content "$out/SHA256SUMS.txt"
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $pin = Get-Content -Raw scripts/ffmpeg-pin.json | ConvertFrom-Json
+          $notes = @'
+          Download the installer (the `-setup.exe` file) or `Trimmy-portable.zip`.
+
+          Windows SmartScreen may block the first run because Trimmy is an unsigned open-source app. Select **More info**, then **Run anyway**.
+
+          Tested on Windows 11 with NVIDIA RTX 50-series graphics and AMD integrated graphics. Not yet tested: Intel graphics (Quick Sync) and Windows 10.
+
+          `SHA256SUMS.txt` lists a SHA-256 checksum for every file in this release. FFmpeg is licensed under the LGPL-3.0. Its licence (`FFMPEG-LICENSE.txt`), build configuration (`FFMPEG-BUILDCONF.txt`), source location (`FFMPEG-SOURCE.txt`), the source archive for commit {commit} and the list of libraries built into it (`THIRD-PARTY.md`) are attached.
+          '@
+          Set-Content -Encoding utf8 -LiteralPath release-notes.md -Value $notes.Replace('{commit}', $pin.commit)
+          $files = @(Get-ChildItem release-files -File | ForEach-Object { $_.FullName })
+          gh release create $env:GITHUB_REF_NAME @files --draft --verify-tag --title "Trimmy $env:GITHUB_REF_NAME" --notes-file release-notes.md
