@@ -9,3 +9,4 @@ src-tauri/LICENSES/FFMPEG-*
 .env*
 *.log
 tests/.tmp/
+.claude/
