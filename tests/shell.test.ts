@@ -1,0 +1,142 @@
+import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+
+// Checks the Tauri shell files against the plan. The Rust side only compiles in CI,
+// so these guard the parts that can drift without a local Rust build.
+const read = (p: string) => readFileSync(p, 'utf8');
+const json = (p: string) => JSON.parse(read(p));
+
+describe('tauri.conf.json', () => {
+  const conf = json('src-tauri/tauri.conf.json');
+
+  it('names the app once', () => {
+    expect(conf.productName).toBe('Trimmy');
+    expect(conf.identifier).toBe('app.trimmy.windows');
+    expect(conf.version).toBe('0.1.0');
+    expect(conf.build).toEqual({
+      beforeDevCommand: 'npm run dev',
+      devUrl: 'http://localhost:1420',
+      beforeBuildCommand: 'npm run build',
+      frontendDist: '../dist',
+    });
+  });
+
+  it('has one Mica main window', () => {
+    expect(conf.app.windows).toHaveLength(1);
+    expect(conf.app.windows[0]).toMatchObject({
+      label: 'main', title: 'Trimmy', width: 980, height: 720, minWidth: 720, minHeight: 560,
+      center: true, transparent: true, windowEffects: { effects: ['mica'] },
+    });
+  });
+
+  it('serves local files through the asset protocol under a strict CSP', () => {
+    expect(conf.app.security.assetProtocol).toEqual({ enable: true, scope: ['**'] });
+    expect(conf.app.security.csp).toBe(
+      "default-src 'self'; connect-src ipc: http://ipc.localhost; " +
+      "img-src 'self' asset: http://asset.localhost data:; " +
+      "media-src 'self' asset: http://asset.localhost; style-src 'self' 'unsafe-inline'",
+    );
+  });
+
+  it('bundles NSIS with sidecars and licences, and never claims file types', () => {
+    expect(conf.bundle.targets).toEqual(['nsis']);
+    expect(conf.bundle.externalBin).toEqual(['binaries/ffmpeg', 'binaries/ffprobe']);
+    expect(conf.bundle.resources).toEqual({ 'LICENSES/': 'LICENSES/' });
+    expect(conf.bundle.windows.nsis).toEqual({ installMode: 'currentUser', installerHooks: 'installer-hooks.nsh' });
+    expect(conf.bundle.fileAssociations).toBeUndefined();
+  });
+});
+
+describe('capabilities/default.json', () => {
+  const cap = json('src-tauri/capabilities/default.json');
+  const sidecars = [
+    { name: 'binaries/ffmpeg', sidecar: true, args: true },
+    { name: 'binaries/ffprobe', sidecar: true, args: true },
+  ];
+
+  it('grants only what the app uses', () => {
+    expect(cap.identifier).toBe('default');
+    expect(cap.windows).toEqual(['main']);
+    expect(cap.permissions).toEqual([
+      'core:default',
+      'core:window:allow-set-title',
+      'dialog:default',
+      'opener:allow-reveal-item-in-dir',
+      { identifier: 'shell:allow-spawn', allow: sidecars },
+      { identifier: 'shell:allow-kill', allow: sidecars },
+    ]);
+  });
+});
+
+describe('installer-hooks.nsh', () => {
+  const nsh = read('src-tauri/installer-hooks.nsh');
+  const exts = ['.mp4', '.mkv', '.mov'];
+
+  it('registers an Open with entry for each type on install', () => {
+    const post = nsh.slice(nsh.indexOf('NSIS_HOOK_POSTINSTALL'), nsh.indexOf('NSIS_HOOK_POSTUNINSTALL'));
+    expect(post).toContain('WriteRegStr HKCU "Software\\Classes\\Trimmy.Video" "" "Video"');
+    expect(post).toContain(
+      'WriteRegStr HKCU "Software\\Classes\\Trimmy.Video\\shell\\open\\command" "" \'"$INSTDIR\\trimmy.exe" "%1"\'',
+    );
+    for (const e of exts) {
+      expect(post).toContain(`WriteRegNone HKCU "Software\\Classes\\${e}\\OpenWithProgids" "Trimmy.Video"`);
+    }
+  });
+
+  it('removes exactly those entries on uninstall', () => {
+    const un = nsh.slice(nsh.indexOf('NSIS_HOOK_POSTUNINSTALL'));
+    expect(un).toContain('DeleteRegKey HKCU "Software\\Classes\\Trimmy.Video"');
+    for (const e of exts) {
+      expect(un).toContain(`DeleteRegValue HKCU "Software\\Classes\\${e}\\OpenWithProgids" "Trimmy.Video"`);
+    }
+  });
+
+  it('never touches the default value of a file type', () => {
+    const deletedKeys = nsh.split('\n').filter((l) => l.includes('DeleteRegKey'));
+    for (const e of exts) {
+      expect(nsh).not.toContain(`"Software\\Classes\\${e}" ""`);
+      expect(deletedKeys.filter((l) => l.includes(`\\${e}`))).toEqual([]);
+    }
+  });
+});
+
+describe('ffmpeg pin', () => {
+  it('pins a month-end LGPL build, never -latest-', () => {
+    const pin = json('scripts/ffmpeg-pin.json');
+    expect(pin).toEqual({
+      repo: 'FFmpeg-Builds/FFmpeg-Builds',
+      tag: 'autobuild-2026-11-30-12-45',
+      asset: 'ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-9.1.zip',
+      sha256: 'b6542fbb6d391bab3c52f77210e2403b3804b90241c3099f8497d8f4ca772536',
+      commit: 'b19b76de5528db185d0887a931957afbb16d3194',
+    });
+    expect(pin.asset).not.toContain('-latest-');
+  });
+});
+
+describe('native commands', () => {
+  const rs = read('src-tauri/src/native.rs');
+  const lib = read('src-tauri/src/lib.rs');
+  const ts = read('src/platform/native.ts');
+  const commands = [...rs.matchAll(/#\[tauri::command\]\s*pub fn (\w+)/g)].map((m) => m[1]);
+
+  it('declares the planned commands', () => {
+    expect(commands.sort()).toEqual([
+      'accent_colors', 'copy_file_to_clipboard', 'delete_file', 'dir_writable',
+      'file_size', 'launch_file', 'path_exists', 'supports_mica', 'temp_dir',
+    ]);
+  });
+
+  it('registers every command and wraps it in TS', () => {
+    for (const c of commands) {
+      expect(lib).toContain(`native::${c}`);
+      expect(ts).toMatch(new RegExp(`invoke<[^>]+>\\('${c}'`));
+    }
+  });
+
+  it('never builds asset URLs by hand', () => {
+    expect(ts).toContain('convertFileSrc(');
+    expect(ts).not.toMatch(/['"`]asset:/);
+    expect(ts).not.toContain('asset.localhost');
+  });
+});
