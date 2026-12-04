@@ -167,7 +167,8 @@ function watchKeyframe(): void {
     const ac = new AbortController();
     keyframeAbort = ac;
     findStartKeyframe(tauriRunner, info, start, ac.signal).then((keyframeS) => {
-      keyframe = { info, startS: start, keyframeS };
+      if (ac.signal.aborted) return; // an abandoned search must not overwrite a newer answer
+      keyframe ={ info, startS: start, keyframeS };
       if (state.kind === 'trim' && state.info === info && state.start === start) render();
     }).catch(() => {}).finally(() => {
       if (keyframeAbort === ac) {
