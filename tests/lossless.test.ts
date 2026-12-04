@@ -178,3 +178,15 @@ describe.skipIf(!ffmpegAvailable())('runLossless (integration)', () => {
     expect(k).toBeGreaterThanOrEqual(0);
   });
 });
+
+describe('findStartKeyframe failures', () => {
+  const info = { path: 'x.mp4', video: { index: 0 } } as unknown as MediaInfo;
+  it('throws EngineError when ffprobe exits non-zero', async () => {
+    const runner = { run: async () => ({ code: 1, stdout: '', stderr: 'boom\nNo space left on device' }) };
+    await expect(findStartKeyframe(runner as never, info, 5)).rejects.toMatchObject({ name: 'EngineError', code: 'disk-full' });
+  });
+  it('throws EngineError when no keyframes are found', async () => {
+    const runner = { run: async () => ({ code: 0, stdout: '', stderr: '' }) };
+    await expect(findStartKeyframe(runner as never, info, 5)).rejects.toBeInstanceOf(EngineError);
+  });
+});
