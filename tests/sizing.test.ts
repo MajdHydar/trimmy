@@ -54,6 +54,11 @@ describe('planSmall', () => {
     expect(planSmall(owner, 260, true).ok).toBe(true);
     expect(planSmall(owner, 261, true).ok).toBe(false);
   });
+  it('a portrait phone clip (displayed 1080x1920) keeps its portrait shape: 608x1080', () => {
+    // parseProbe gives the displayed size, so a 1920x1080 stream with a 90-degree display matrix arrives as 1080x1920.
+    const portrait = { ...info(1080, 1920, 30), video: { ...info(1080, 1920, 30).video, rotation: 90 as const } };
+    expect(okPlan(portrait, 30)).toMatchObject({ width: 608, height: 1080, fps: 30 });
+  });
   it('never upscales a 720p30 source', () => {
     expect(okPlan(info(1280, 720, 30), 20)).toMatchObject({ height: 720, fps: 30, width: 1280 });
   });

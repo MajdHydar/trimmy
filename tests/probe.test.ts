@@ -58,6 +58,33 @@ describe('parseProbe', () => {
     expect(info.audio[0].index).toBe(1);
   });
 
+  it('reports the displayed size of a rotated (portrait phone) video', () => {
+    // ffprobe 8/9 put the display matrix in the stream's side_data_list, with its rotation in degrees.
+    const rotated = (rotation: number | undefined, extra: object = {}) => parseProbe(json([
+      { index: 0, codec_type: 'video', codec_name: 'h264', width: 1920, height: 1080, avg_frame_rate: '30/1',
+        pix_fmt: 'yuv420p',
+        ...(rotation === undefined ? {} : {
+          side_data_list: [
+            { side_data_type: 'Some Other Side Data' },
+            { side_data_type: 'Display Matrix', displaymatrix: '\n00000000: 0 65536 0\n', rotation },
+          ],
+        }),
+        ...extra },
+    ]), 'x.mp4').video;
+    for (const r of [90, -90, 270, -270]) {
+      expect(rotated(r), String(r)).toMatchObject({ width: 1080, height: 1920, rotation: r < 0 ? r + 360 : r });
+    }
+    for (const r of [0, 180, -180, 360]) {
+      expect(rotated(r), String(r)).toMatchObject({ width: 1920, height: 1080, rotation: ((r % 360) + 360) % 360 });
+    }
+    // Not 90-degree steps (rare, and ffmpeg's autorotate leaves them alone): treated as unrotated.
+    expect(rotated(45)).toMatchObject({ width: 1920, height: 1080, rotation: 0 });
+    expect(rotated(-90.0000001)).toMatchObject({ width: 1080, height: 1920, rotation: 270 });
+    expect(rotated(undefined)).toMatchObject({ width: 1920, height: 1080, rotation: 0 });
+    // Older ffprobe builds only gave the "rotate" tag, which counts clockwise (the side data counts anticlockwise).
+    expect(rotated(undefined, { tags: { rotate: '90' } })).toMatchObject({ width: 1080, height: 1920, rotation: 270 });
+  });
+
   it('throws no-video for audio-only input', () => {
     const run = () => parseProbe(json([{ index: 0, codec_type: 'audio', codec_name: 'aac', channels: 2 }]), 'x.m4a');
     expect(run).toThrow(EngineError);
@@ -124,6 +151,16 @@ describe.skipIf(!ffmpegAvailable())('probe (ffprobe integration)', () => {
     copyFileSync(`${FIX}/h264_aac.mp4`, `${dir}/clip.mp4`);
     const info = await probe(nodeRunner, `${dir}/clip.mp4`);
     expect(info.video.codec).toBe('h264');
+  });
+
+  it('reads a portrait phone clip (display matrix rotation) at its displayed size', async () => {
+    const rot = 'tests/.tmp/probe_rot90.mp4';
+    const g = await nodeRunner.run('ffmpeg', ['-v', 'error', '-display_rotation', '90', '-i', `${FIX}/h264_aac.mp4`,
+      '-c', 'copy', '-y', rot]);
+    expect(g.code).toBe(0);
+    const info = await probe(nodeRunner, rot);
+    expect(info.video).toMatchObject({ width: 360, height: 640, rotation: 90 });
+    expect((await probe(nodeRunner, `${FIX}/h264_aac.mp4`)).video).toMatchObject({ width: 640, height: 360, rotation: 0 });
   });
 
   it('rejects a text file renamed to .mp4 as unreadable', async () => {

@@ -20,6 +20,8 @@ jobs:
         shell: pwsh
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       # Release-only, and first, so a tag that does not match the app version fails before the build.
       - name: Check the tag matches the app version

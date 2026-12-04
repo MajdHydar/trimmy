@@ -371,4 +371,21 @@ describe.skipIf(!hasFfmpeg)('preview integration', () => {
       expect([out.video.width, out.video.height], s).toEqual(want);
     }
   });
+
+  it('a portrait phone clip (90-degree display matrix) gives an upright portrait proxy and portrait thumbnails', async () => {
+    // ffmpeg turns the frames upright before -vf (autorotate) and drops the display matrix from what it writes.
+    const src = `${TMP}/rot90.mp4`;
+    const g = await nodeRunner.run('ffmpeg', ['-v', 'error', '-display_rotation', '90', '-i', `${FIX}/h264_aac.mp4`,
+      '-c', 'copy', '-y', src]);
+    expect(g.code, g.stderr).toBe(0);
+    const i = await probe(nodeRunner, src);
+    const { args, outPath } = proxyArgs(i, `${TMP}/rot90_proxy`, null);
+    const r = await nodeRunner.run('ffmpeg', args);
+    expect(r.code, r.stderr).toBe(0);
+    // Displayed 360x640, so the 540-line cap gives 304x540.
+    expect((await probe(nodeRunner, outPath)).video).toMatchObject({ width: 304, height: 540, rotation: 0 });
+    const [thumb] = await makeThumbnails(nodeRunner, i, `${TMP}/rot90 thumbs`, nodeFs, 1, 1);
+    const t = await nodeRunner.run('ffprobe', ['-v', 'error', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', thumb]);
+    expect(t.stdout.trim()).toBe('40,72');
+  });
 });

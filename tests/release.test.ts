@@ -34,7 +34,18 @@ describe('release.yml', () => {
     expect(yml.match(/contents: write/g)).toHaveLength(1);
   });
 
-  const CHECKOUT = '    steps:\n      - uses: actions/checkout@v7\n';
+  // persist-credentials: false: no later step needs git credentials (the release step uses GH_TOKEN), so the token
+  // is not left in .git/config for the build steps and third-party actions that follow.
+  const CHECKOUT = '    steps:\n      - uses: actions/checkout@v7\n        with:\n          persist-credentials: false\n';
+
+  it('build.yml is read-only too, and neither workflow keeps git credentials after checkout', () => {
+    expect(build).toMatch(/^permissions:\n {2}contents: read\n\njobs:\n/m);
+    expect(build).not.toContain('contents: write');
+    for (const f of [build, yml]) {
+      expect(f.match(/actions\/checkout@/g)).toHaveLength(1);
+      expect(f).toContain(CHECKOUT);
+    }
+  });
 
   it('runs exactly the same build steps as build.yml', () => {
     // Both start with the same checkout; everything build.yml does after it, release.yml does too, unchanged.

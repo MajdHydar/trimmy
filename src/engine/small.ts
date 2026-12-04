@@ -17,11 +17,13 @@ const ENCODER_FLAGS: Record<H264Encoder, string[]> = {
 /**
  * Whether to decode and scale on the GPU (CUDA). Only with NVENC, where the frames never leave the card, and only
  * for 8-bit 4:2:0 SDR, where scale_cuda's output matches the software chain: HDR needs the zscale tone-map, and
- * other pixel formats or full-range sources need swscale's conversion. A source the GPU still cannot decode makes
- * ffmpeg fail at once; runSmall then runs the same pass again in software.
+ * other pixel formats or full-range sources need swscale's conversion. Never for a rotated source (a portrait phone
+ * clip): ffmpeg turns its frames upright with software filters (autorotate) that cannot take CUDA frames. A source the
+ * GPU still cannot decode makes ffmpeg fail at once; runSmall then runs the same pass again in software.
  */
 export function canHwDecode(info: MediaInfo, encoder: H264Encoder): boolean {
-  return encoder === 'h264_nvenc' && !info.video.isHdr && (info.video.pixFmt === 'yuv420p' || info.video.pixFmt === 'nv12');
+  return encoder === 'h264_nvenc' && !info.video.isHdr && !info.video.rotation
+    && (info.video.pixFmt === 'yuv420p' || info.video.pixFmt === 'nv12');
 }
 
 export function buildSmallArgs(p: {
@@ -30,7 +32,8 @@ export function buildSmallArgs(p: {
 }): string[] {
   const { info, plan } = p;
   const hw = p.hwDecode === true && canHwDecode(info, p.encoder);
-  // fps comes first so frames that the rate cap drops are never tone-mapped or scaled.
+  // fps comes first so frames that the rate cap drops are never tone-mapped or scaled. ffmpeg has already turned a
+  // rotated source's frames upright by then (autorotate), so plan.width x plan.height is the displayed shape.
   const vf = hw
     ? `fps=${plan.fps},scale_cuda=${plan.width}:${plan.height}:interp_algo=lanczos:format=yuv420p`
     : [`fps=${plan.fps}`, toneMapFilter(info), `scale=${plan.width}:${plan.height}:flags=lanczos`, 'format=yuv420p']

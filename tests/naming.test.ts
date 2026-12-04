@@ -1,5 +1,39 @@
 import { describe, it, expect } from 'vitest';
-import { outputPath } from '../src/engine/naming';
+import { asMp4Path, outputPath, samePath } from '../src/engine/naming';
+
+describe('samePath (an output picked in the Save dialog must never be the source)', () => {
+  it('ignores case, slash style, doubled separators, . and .. segments, and trailing dots and spaces', () => {
+    const src = "C:\\Videos\\A Gentlemen's ملف\\Clip.mp4";
+    for (const p of [
+      "c:\\videos\\a gentlemen's ملف\\clip.MP4",
+      "C:/Videos/A Gentlemen's ملف/Clip.mp4",
+      "C:\\\\Videos\\.\\A Gentlemen's ملف\\\\Clip.mp4",
+      "C:\\Videos\\Other\\..\\A Gentlemen's ملف\\Clip.mp4",
+      "C:\\Videos\\A Gentlemen's ملف\\Clip.mp4. ",
+      "\\\\?\\C:\\Videos\\A Gentlemen's ملف\\Clip.mp4",
+    ]) expect(samePath(p, src), p).toBe(true);
+  });
+  it('different files are different', () => {
+    expect(samePath('C:\\v\\clip.mp4', 'C:\\v\\clip (trimmed).mp4')).toBe(false);
+    expect(samePath('C:\\v\\clip.mp4', 'D:\\v\\clip.mp4')).toBe(false);
+    expect(samePath('\\\\server\\share\\clip.mp4', 'server\\share\\clip.mp4')).toBe(false);
+  });
+});
+
+describe('asMp4Path (the name typed in the Save dialog)', () => {
+  it('adds .mp4 when the name has no extension', () => {
+    expect(asMp4Path('C:\\v\\clip')).toBe('C:\\v\\clip.mp4');
+    expect(asMp4Path('C:\\v.d\\clip')).toBe('C:\\v.d\\clip.mp4');
+  });
+  it('keeps .mp4 in any case', () => {
+    expect(asMp4Path('C:\\v\\clip.mp4')).toBe('C:\\v\\clip.mp4');
+    expect(asMp4Path('C:\\v\\clip.MP4')).toBe('C:\\v\\clip.MP4');
+  });
+  it('adds .mp4 after any other extension too: the file is always MP4 (ffmpeg picks the format from the name)', () => {
+    expect(asMp4Path('C:\\v\\clip.mkv')).toBe('C:\\v\\clip.mkv.mp4');
+    expect(asMp4Path('C:\\v\\clip.final')).toBe('C:\\v\\clip.final.mp4');
+  });
+});
 
 describe('outputPath', () => {
   const none = async () => false;
