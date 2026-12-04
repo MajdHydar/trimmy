@@ -3,8 +3,10 @@ import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { nodeRunner, ffmpegAvailable } from './helpers/nodeRunner';
 import { probe } from '../src/engine/probe';
 import { toneMapFilter } from '../src/engine/hdr';
-import { makeThumbnails, needsProxy, previewMime, proxyArgs, thumbnailArgs, thumbnailTimes } from '../src/engine/preview';
-import type { MediaInfo } from '../src/engine/types';
+import {
+  joinPath, makeProxy, makeThumbnails, needsProxy, previewMime, proxyArgs, THUMB_COUNT, thumbnailArgs, thumbnailTimes,
+} from '../src/engine/preview';
+import type { MediaInfo, ProcessRunner, RunResult } from '../src/engine/types';
 
 const FIX = 'tests/fixtures';
 const TMP = 'tests/.tmp/preview';
@@ -85,6 +87,49 @@ describe('proxyArgs', () => {
   it('no audio streams means -an', () => {
     const i = info('hevc'); i.audio = [];
     expect(proxyArgs(i, 'p', null).args).toContain('-an');
+  });
+});
+
+describe('joinPath', () => {
+  it('uses the separator the folder already has', () => {
+    expect(joinPath(String.raw`C:\Temp\Trimmy\ab12`, 'preview')).toBe(String.raw`C:\Temp\Trimmy\ab12\preview`);
+    expect(joinPath('C:\\Temp\\Trimmy\\ab12\\', 'preview')).toBe(String.raw`C:\Temp\Trimmy\ab12\preview`);
+    expect(joinPath('tests/.tmp/x/', 'thumb-00.jpg')).toBe('tests/.tmp/x/thumb-00.jpg');
+  });
+});
+
+const fakeRunner = (run: ProcessRunner['run']): ProcessRunner & { calls: string[][] } => {
+  const calls: string[][] = [];
+  return { calls, run: (bin, args, opts) => { calls.push(args); return run(bin, args, opts); } };
+};
+const ok = (code = 0): Promise<RunResult> => Promise.resolve({ code, stdout: '', stderr: '' });
+
+describe('makeThumbnails count', () => {
+  it('makes THUMB_COUNT thumbnails by default', async () => {
+    const r = fakeRunner(() => ok());
+    const files = await makeThumbnails(r, info('h264'), 'dir');
+    expect(THUMB_COUNT).toBe(12);
+    expect(files).toHaveLength(THUMB_COUNT);
+    expect(r.calls).toHaveLength(THUMB_COUNT);
+  });
+});
+
+describe('makeProxy', () => {
+  const dir = String.raw`C:\Temp\Trimmy\ab12`;
+
+  it('resolves to the proxy path, next to the cache folder, when ffmpeg succeeds', async () => {
+    const r = fakeRunner(() => ok());
+    expect(await makeProxy(r, info('hevc'), dir, 'h264_nvenc')).toBe(String.raw`C:\Temp\Trimmy\ab12\preview.mp4`);
+    expect(r.calls[0].at(-1)).toBe(String.raw`C:\Temp\Trimmy\ab12\preview.mp4`);
+  });
+
+  it('resolves to null when ffmpeg exits non-zero', async () => {
+    expect(await makeProxy(fakeRunner(() => ok(1)), info('hevc'), dir, null)).toBeNull();
+  });
+
+  it('resolves to null when ffmpeg cannot even start', async () => {
+    const r = fakeRunner(() => Promise.reject(new Error('spawn failed')));
+    expect(await makeProxy(r, info('hevc'), dir, null)).toBeNull();
   });
 });
 

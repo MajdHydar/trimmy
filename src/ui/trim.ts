@@ -3,19 +3,25 @@ import { timeAt } from '../app/trimbar';
 import type { H264Encoder } from '../engine/encoders';
 import { formatClock, formatSeconds, formatSize } from '../engine/format';
 import { estimateLosslessBytes, estimateLosslessSeconds } from '../engine/lossless';
+import { THUMB_COUNT } from '../engine/preview';
 import { estimateSmallSeconds, planSmall } from '../engine/sizing';
 import type { MediaInfo } from '../engine/types';
 import { fill, S } from '../strings';
 import { h, icon, withStrong } from './dom';
 
-export const THUMB_COUNT = 12;
 const HANDLE_W = 14; // px, matches .handle in styles.css
 
 // ---- button lines (pure) ----
 
+/** "N seconds" for a time estimate, never below "1 second". */
+export function takesAbout(secs: number): string {
+  const n = Number.isFinite(secs) ? Math.max(1, Math.round(secs)) : 1;
+  return n === 1 ? S.secondsOne : fill(S.secondsMany, { n });
+}
+
 export function fullLine(info: MediaInfo, startS: number, endS: number): string {
   const bytes = estimateLosslessBytes(info, startS, endS);
-  return fill(S.saveFullSub, { size: formatSize(bytes), secs: estimateLosslessSeconds(bytes) });
+  return fill(S.saveFullSub, { size: formatSize(bytes), time: takesAbout(estimateLosslessSeconds(bytes)) });
 }
 
 /** The clean-cut note, only when the keyframe is more than 0.5 s before the handle. */
@@ -37,7 +43,7 @@ export function smallLine(
   return {
     enabled: true,
     text: fill(S.saveSmallSub, {
-      res: r.plan.height, fps: Math.round(r.plan.fps), secs: estimateSmallSeconds(durationS, encoder),
+      res: r.plan.height, fps: Math.round(r.plan.fps), time: takesAbout(estimateSmallSeconds(durationS, encoder)),
     }),
   };
 }
@@ -94,6 +100,7 @@ export class TrimView {
   private pendingSeek: number | null = null;
   private playGen = 0;
   private savingMode: SaveMode | undefined;
+  private lastSaved: SaveMode | undefined;
 
   constructor(s: Trim, private readonly deps: TrimDeps) {
     this.s = s;
@@ -345,7 +352,20 @@ export class TrimView {
       this.video.pause();
       this.slots[mode].cancel.focus({ preventScroll: true });
     }
-    if (ended && endedMode) this.slots[endedMode].button.focus({ preventScroll: true });
+    if (ended && endedMode) {
+      this.lastSaved = endedMode;
+      this.slots[endedMode].button.focus({ preventScroll: true });
+    }
+  }
+
+  /**
+   * Puts keyboard focus back after the view is shown again (Saved, then Esc): on the save button that was
+   * used, or the start handle if none was. Call after update() so a disabled button is not chosen.
+   */
+  restoreFocus(): void {
+    const b = this.lastSaved && this.slots[this.lastSaved].button;
+    const target = b && !b.disabled && !b.hidden ? b : this.hStart;
+    target.focus({ preventScroll: true });
   }
 
   destroy(): void {

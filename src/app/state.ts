@@ -13,7 +13,8 @@ export type AppState =
   | { kind: 'empty'; error?: string }
   | { kind: 'loading'; path: string }
   | Trim
-  | { kind: 'saved'; outPath: string; bytes: number; back: Trim };
+  /** `bytes` is null when the saved file's size could not be read. */
+  | { kind: 'saved'; outPath: string; bytes: number | null; back: Trim };
 
 export type Action =
   | { type: 'open'; path: string }
@@ -26,7 +27,7 @@ export type Action =
   | { type: 'toggleSound' }
   | { type: 'saveStarted'; mode: SaveMode }
   | { type: 'saveProgress'; f: number }
-  | { type: 'saveDone'; outPath: string; bytes: number }
+  | { type: 'saveDone'; outPath: string; bytes: number | null }
   | { type: 'saveFailed'; message: string }
   | { type: 'cancelSave' }
   | { type: 'back' }

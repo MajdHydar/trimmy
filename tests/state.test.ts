@@ -83,6 +83,12 @@ describe('reduce', () => {
     expect(b.error).toBeUndefined();
   });
 
+  it('saveDone with an unknown size still gives saved', () => {
+    const s = reduce(reduce(trim(), { type: 'saveStarted', mode: 'full' }),
+      { type: 'saveDone', outPath: String.raw`C:\Videos\clip (trimmed).mp4`, bytes: null });
+    expect(s).toMatchObject({ kind: 'saved', bytes: null });
+  });
+
   it('handle moves are ignored while saving', () => {
     const s = reduce(trim({ start: 1, end: 5 }), { type: 'saveStarted', mode: 'small' });
     expect(reduce(s, { type: 'setStart', t: 2 })).toBe(s);

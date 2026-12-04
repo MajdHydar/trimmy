@@ -52,7 +52,7 @@ html.mica body { background: transparent; }
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
   border-radius: 4px; border: 1px solid var(--stroke); background: var(--layer); color: var(--text);
-  font: 400 14px/1 inherit; font-family: inherit; padding: 8px 14px; min-height: 32px; cursor: pointer;
+  font-family: inherit; font-size: 14px; font-weight: 400; line-height: 1; padding: 8px 14px; min-height: 32px; cursor: pointer;
 }
 .btn svg { width: 14px; height: 14px; fill: currentColor; }
 .btn.accent { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }

@@ -16,10 +16,13 @@ export const S = {
   sound: 'Sound',
 
   saveFull: 'Save in full quality',
-  saveFullSub: 'About {size}, identical to the original. Takes about {secs} seconds.',
+  // {time} is secondsMany or secondsOne, so the line reads "Takes about 2 seconds." / "Takes about 1 second."
+  saveFullSub: 'About {size}, identical to the original. Takes about {time}.',
   startsEarlier: 'Starts {d} s earlier than your handle so it stays full quality.',
   saveSmall: 'Save smaller file',
-  saveSmallSub: 'Under 20 MB at {res}p, {fps} fps. Easy to send in any chat. Takes about {secs} seconds.',
+  saveSmallSub: 'Under 20 MB at {res}p, {fps} fps. Easy to send in any chat. Takes about {time}.',
+  secondsMany: '{n} seconds',
+  secondsOne: '1 second',
   tooLong: 'Too long to fit in 20 MB. Keep it under {m:ss}.',
   noSmall: "This PC can't make smaller files.",
 

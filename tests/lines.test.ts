@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { MediaInfo } from '../src/engine/types';
 import { fill, S } from '../src/strings';
-import { fileName } from '../src/ui/saved';
-import { earlierLine, fullLine, smallLine } from '../src/ui/trim';
+import { fileName, savedFileLine } from '../src/ui/saved';
+import { earlierLine, fullLine, smallLine, takesAbout } from '../src/ui/trim';
 
 const info: MediaInfo = {
-  path: 'C:\Videos\clip.mp4',
+  path: String.raw`C:\Videos\clip.mp4`,
   durationS: 1000,
   sizeBytes: 1e9 * (1000 / 90),
   container: 'mov,mp4,m4a,3gp,3g2,mj2',
@@ -26,6 +26,17 @@ describe('fill', () => {
 describe('save button lines', () => {
   it('full quality line comes from the size and time estimates', () => {
     expect(fullLine(info, 12.25, 41.65)).toBe('About 312 MB, identical to the original. Takes about 2 seconds.');
+  });
+
+  it('a tiny time estimate reads "about 1 second", never 0 or "1 seconds"', () => {
+    expect(takesAbout(0)).toBe('1 second');
+    expect(takesAbout(1)).toBe('1 second');
+    expect(takesAbout(0.4)).toBe('1 second');
+    expect(takesAbout(-3)).toBe('1 second');
+    expect(takesAbout(Number.NaN)).toBe('1 second');
+    expect(takesAbout(2)).toBe('2 seconds');
+    expect(takesAbout(25)).toBe('25 seconds');
+    expect(fullLine(info, 10, 10)).toBe('About 0.0 MB, identical to the original. Takes about 1 second.');
   });
 
   it('earlier note shows only for a gap over 0.5 s', () => {
@@ -54,5 +65,15 @@ describe('fileName', () => {
   it('takes the last segment of a Windows or forward-slash path', () => {
     expect(fileName(String.raw`C:\Videos\A Gentlemen's ملف\clip (trimmed).mp4`)).toBe('clip (trimmed).mp4');
     expect(fileName('C:/x/y.mp4')).toBe('y.mp4');
+  });
+});
+
+describe('savedFileLine', () => {
+  it('names the file and its size', () => {
+    expect(savedFileLine(String.raw`C:\Videos\clip (trimmed).mp4`, 312e6)).toMatch(/^clip \(trimmed\)\.mp4, \d/);
+  });
+
+  it('shows just the name when the size could not be read', () => {
+    expect(savedFileLine(String.raw`C:\Videos\clip (trimmed).mp4`, null)).toBe('clip (trimmed).mp4');
   });
 });

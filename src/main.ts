@@ -1,10 +1,11 @@
 import './styles.css';
 import { cacheId, reduce, type Action, type AppState, type SaveMode, type Trim } from './app/state';
 import { cachedEncoder } from './app/encoderCache';
+import { DEFAULT_ACCENTS, loadAccents, loadMica } from './app/theme';
 import type { H264Encoder } from './engine/encoders';
 import { findStartKeyframe } from './engine/keyframes';
 import { outputPath } from './engine/naming';
-import { makeThumbnails, needsProxy, proxyArgs } from './engine/preview';
+import { makeProxy, makeThumbnails, needsProxy } from './engine/preview';
 import { probe } from './engine/probe';
 import { runLossless, runSmall } from './engine/save';
 import { EngineError, type EngineErrorCode } from './engine/types';
@@ -33,7 +34,7 @@ let keyframeTimer: number | undefined;
 // ---------- theme ----------
 
 const dark = matchMedia('(prefers-color-scheme: dark)');
-let accents: AccentColors = { dark: '#60CDFF', light: '#005FB8' };
+let accents: AccentColors = DEFAULT_ACCENTS;
 
 function applyTheme(): void {
   const theme = dark.matches ? 'dark' : 'light';
@@ -121,9 +122,11 @@ function render(): void {
       } else if (mounted) {
         unmount();
       }
+      const reshown = trimView.el.hidden; // back from Saved
       trimView.el.hidden = false;
       const kf = keyframe && keyframe.info === state.info && keyframe.startS === state.start ? keyframe.keyframeS : null;
       trimView.update(state, { encoder, keyframeS: kf });
+      if (reshown) trimView.restoreFocus();
       break;
     }
     case 'saved': {
@@ -182,11 +185,10 @@ async function openFile(path: string): Promise<void> {
       preparing = true;
       render();
       const enc = await encoderReady;
-      const { args, outPath } = proxyArgs(info, `${dir}\\preview`, enc);
-      const r = await tauriRunner.run('ffmpeg', args, { signal });
+      // If the proxy fails or ffmpeg cannot start, fall back to the original: saving still works without a preview.
+      const proxy = await makeProxy(tauriRunner, info, dir, enc, signal);
       if (!live()) return;
-      // If the proxy fails, fall back to the original: saving still works without a preview.
-      if (r.code === 0) previewPath = outPath;
+      if (proxy) previewPath = proxy;
     }
     preparing = false;
     dispatch({ type: 'loaded', info, previewPath });
@@ -241,7 +243,9 @@ async function save(mode: SaveMode): Promise<void> {
     };
     if (mode === 'full') await runLossless(tauriRunner, common);
     else await runSmall(tauriRunner, { ...common, encoder: encoder as H264Encoder, getSize: fileSize });
-    dispatch({ type: 'saveDone', outPath, bytes: await fileSize(outPath) });
+    // The file is saved at this point. If its size cannot be read, still say so, just without the size.
+    const bytes = await fileSize(outPath).catch(() => null);
+    dispatch({ type: 'saveDone', outPath, bytes });
   } catch (e) {
     const code = e instanceof EngineError ? e.code : 'failed';
     if (code === 'cancelled') dispatch({ type: 'cancelSave' });
@@ -285,8 +289,9 @@ async function start(): Promise<void> {
   dark.addEventListener('change', applyTheme);
   render();
 
-  void accentColors().then((a) => { accents = a; applyTheme(); }).catch(() => {});
-  void supportsMica().then((m) => document.documentElement.classList.toggle('mica', m)).catch(() => {});
+  // Neither rejects: a failure keeps the default accent and the opaque background.
+  void loadAccents(accentColors).then((a) => { accents = a; applyTheme(); });
+  void loadMica(supportsMica).then((m) => document.documentElement.classList.toggle('mica', m));
   void encoderReady.then((enc) => { encoder = enc; render(); });
   void onFileDrop((path) => { if (state.kind === 'empty') void openFile(path); });
 

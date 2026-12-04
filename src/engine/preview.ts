@@ -54,14 +54,33 @@ export function thumbnailArgs(path: string, atS: number, outPath: string, videoI
   ];
 }
 
-// No node:path here: this module also runs in the webview.
-function joinPath(dir: string, name: string): string {
+/** `dir` + `name`, using the separator `dir` already has. No node:path here: this module also runs in the webview. */
+export function joinPath(dir: string, name: string): string {
   const sep = dir.includes('\\') ? '\\' : '/';
   return dir.replace(/[\\/]+$/, '') + sep + name;
 }
 
+/**
+ * Makes the preview proxy in `dir`. Resolves to its path, or to null if ffmpeg fails or cannot even start:
+ * the caller then previews the original, since saving works without a preview. Never rejects.
+ */
+export async function makeProxy(
+  runner: ProcessRunner, info: MediaInfo, dir: string, encoder: H264Encoder | null, signal?: AbortSignal,
+): Promise<string | null> {
+  const { args, outPath } = proxyArgs(info, joinPath(dir, 'preview'), encoder);
+  try {
+    const r = await runner.run('ffmpeg', args, { signal });
+    return r.code === 0 ? outPath : null;
+  } catch {
+    return null;
+  }
+}
+
+/** How many thumbnails the trim bar shows. */
+export const THUMB_COUNT = 12;
+
 export async function makeThumbnails(
-  runner: ProcessRunner, info: MediaInfo, dir: string, count = 12, concurrency = 4,
+  runner: ProcessRunner, info: MediaInfo, dir: string, count = THUMB_COUNT, concurrency = 4,
 ): Promise<string[]> {
   const times = thumbnailTimes(info.durationS, count);
   const paths = times.map((_, i) => joinPath(dir, `thumb-${String(i).padStart(2, '0')}.jpg`));

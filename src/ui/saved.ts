@@ -7,8 +7,14 @@ const COPIED_MS = 1500;
 
 export const fileName = (path: string) => path.slice(Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/')) + 1);
 
+/** "name, size", or just the name when the size could not be read. */
+export function savedFileLine(outPath: string, bytes: number | null): string {
+  const name = fileName(outPath);
+  return bytes === null ? name : fill(S.savedFile, { name, size: formatSize(bytes) });
+}
+
 export function renderSaved(p: {
-  outPath: string; bytes: number;
+  outPath: string; bytes: number | null;
   onCopy: () => Promise<void>; onReveal: () => void; onAnother: () => void;
 }): HTMLElement {
   const copy = h('button', { class: 'btn accent', type: 'button' }, S.copyFile);
@@ -30,7 +36,7 @@ export function renderSaved(p: {
     h('div', { class: 'done' },
       icon(CHECK),
       h('div', { class: 'big' }, S.saved),
-      h('div', { class: 'file' }, fill(S.savedFile, { name: fileName(p.outPath), size: formatSize(p.bytes) })),
+      h('div', { class: 'file' }, savedFileLine(p.outPath, p.bytes)),
       h('div', { class: 'row' }, copy, reveal, another),
       h('div', { class: 'hint' }, S.whatsappHint),
     ),
