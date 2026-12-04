@@ -1,7 +1,8 @@
 // Manual check against a real clip. Usage: npx tsx scripts/check-real.ts lossless
-// Reads the newest clip under the owner's NVIDIA folder, works only on a copy inside tests/.tmp.
+// Reads the newest clip in ~/Videos/NVIDIA/Apex Legends (or TRIMMY_REAL_CLIPS); works only on a copy inside tests/.tmp.
 import { copyFileSync, existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import { unlink } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { nodeRunner } from '../tests/helpers/nodeRunner';
 import { probe } from '../src/engine/probe';
@@ -10,7 +11,7 @@ import { runLossless, runSmall } from '../src/engine/save';
 import { detectEncoder, type H264Encoder } from '../src/engine/encoders';
 import { outputPath } from '../src/engine/naming';
 
-const ROOT = 'C:/Users/thegl/Videos/NVIDIA/Apex Legends';
+const ROOT = process.env.TRIMMY_REAL_CLIPS ?? path.join(os.homedir(), 'Videos', 'NVIDIA', 'Apex Legends');
 const TMP = path.resolve('tests', '.tmp', 'real');
 
 function newestClip(): string {
