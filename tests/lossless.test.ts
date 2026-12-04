@@ -70,6 +70,22 @@ describe('buildLosslessArgs', () => {
     const i = info(); i.video.index = 2;
     expect(buildLosslessArgs({ ...base, info: i, sound: true })).toContain('0:2');
   });
+  it('converts a mono track at 128k and stereo at 192k', () => {
+    const a = buildLosslessArgs({ ...base, sound: true,
+      info: info({}, [{ index: 1, codec: 'opus', channels: 1 }, { index: 2, codec: 'pcm_s16le', channels: 2 }]) });
+    seq(a, ['-c:v', 'copy', '-c:a:0', 'aac', '-b:a:0', '128k', '-c:a:1', 'aac', '-b:a:1', '192k']);
+  });
+  it('tags HEVC as hvc1, with every audio choice; other codecs get no tag', () => {
+    const hevc = (audio: MediaInfo['audio'], sound: boolean) => {
+      const i = info({}, audio); i.video.codec = 'hevc';
+      return buildLosslessArgs({ ...base, info: i, sound });
+    };
+    for (const a of [hevc([], true), hevc([{ index: 1, codec: 'aac', channels: 2 }], true),
+      hevc([{ index: 1, codec: 'opus', channels: 1 }], true), hevc([{ index: 1, codec: 'opus', channels: 1 }], false)]) {
+      seq(a, ['-map', '0:0', '-tag:v', 'hvc1', '-avoid_negative_ts', 'make_zero', '-movflags', '+faststart', '-y', 'out.mp4']);
+    }
+    expect(buildLosslessArgs({ ...base, info: info(), sound: true })).not.toContain('-tag:v');
+  });
 });
 
 describe('estimates', () => {
@@ -77,6 +93,24 @@ describe('estimates', () => {
     const est = estimateLosslessBytes(info(), 0, 30);
     const want = 1_100_000_000 * 30 / 90;
     expect(Math.abs(est - want) / want).toBeLessThan(0.01);
+  });
+  it('adds the converted audio and takes off the source track when its bitrate is known', () => {
+    const share = 1_100_000_000 * 30 / 90;
+    // PCM stereo at 1411.2 kb/s becomes AAC 192 kb/s: the file shrinks by the difference.
+    const pcm = info({}, [{ index: 1, codec: 'pcm_s16le', channels: 2, bitrateBps: 1_411_200 }]);
+    expect(estimateLosslessBytes(pcm, 0, 30)).toBe(Math.round(share + ((192_000 - 1_411_200) * 30) / 8));
+    // Opus in Matroska has no bitrate of its own: 64 kb/s per channel is assumed for it.
+    const opus = info({}, [{ index: 1, codec: 'opus', channels: 1, bitrateBps: null }]);
+    expect(estimateLosslessBytes(opus, 0, 30)).toBe(Math.round(share + ((128_000 - 64_000) * 30) / 8));
+    const opus2 = info({}, [{ index: 1, codec: 'opus', channels: 2 }]);
+    expect(estimateLosslessBytes(opus2, 0, 30)).toBe(Math.round(share + ((192_000 - 128_000) * 30) / 8));
+    // AAC is copied, so it changes nothing.
+    expect(estimateLosslessBytes(info(), 0, 30)).toBe(Math.round(share));
+  });
+  it('never goes below 0 and is 0 for an empty selection', () => {
+    const pcm = info({ sizeBytes: 1000 }, [{ index: 1, codec: 'pcm_s16le', channels: 2, bitrateBps: 1_411_200 }]);
+    expect(estimateLosslessBytes(pcm, 0, 30)).toBe(0);
+    expect(estimateLosslessBytes(info(), 5, 5)).toBe(0);
   });
   it('seconds', () => {
     expect(estimateLosslessSeconds(400_000_000)).toBe(2);
@@ -132,6 +166,42 @@ describe.skipIf(!ffmpegAvailable())('runLossless (integration)', () => {
     const o = await probe(nodeRunner, out);
     expect(o.video.codec).toBe('hevc');
     expect(o.audio[0].codec).toBe('aac');
+  });
+
+  it('HEVC full save is tagged hvc1 with every video packet identical to the source; mono Opus becomes 128k AAC', async () => {
+    const src = `${FIX}/hevc10_hdr_opus.mkv`;
+    const i = await probe(nodeRunner, src);
+    const out = `${TMP}/hevc_full.mp4`;
+    await runLossless(nodeRunner, { info: i, startS: 0, endS: i.durationS, sound: true, outPath: out, deleteFile: del });
+    const tags = await nodeRunner.run('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,codec_tag_string,bit_rate,channels',
+      '-of', 'compact=p=0', out]);
+    expect(tags.code, tags.stderr).toBe(0);
+    const [v, a] = tags.stdout.trim().split(/\r?\n/);
+    expect(v).toContain('codec_type=video');
+    expect(v).toContain('codec_tag_string=hvc1');
+    expect(a).toContain('codec_tag_string=mp4a');
+    expect(Number(/bit_rate=(\d+)/.exec(a)?.[1])).toBeLessThan(160_000); // 128k, not 192k
+    // Column 6 of framemd5 is the packet data hash.
+    const packetHashes = async (path: string) => {
+      const p = await nodeRunner.run('ffmpeg', ['-v', 'error', '-i', path, '-map', '0:v:0', '-c', 'copy', '-f', 'framemd5', '-']);
+      expect(p.code, p.stderr).toBe(0);
+      return p.stdout.split(/\r?\n/).filter((l) => l && !l.startsWith('#')).map((l) => l.split(',')[5].trim());
+    };
+    const got = await packetHashes(out);
+    expect(got.length).toBe(90);
+    expect(got).toEqual(await packetHashes(src));
+  });
+
+  it('the size estimate counts the audio conversion (Opus mkv and PCM mov)', async () => {
+    for (const name of ['hevc10_hdr_opus.mkv', 'h264_pcm.mov']) {
+      const i = await probe(nodeRunner, `${FIX}/${name}`);
+      const out = `${TMP}/est_${name}.mp4`;
+      await runLossless(nodeRunner, { info: i, startS: 0, endS: i.durationS, sound: true, outPath: out, deleteFile: del });
+      const actual = statSync(out).size;
+      const est = estimateLosslessBytes(i, 0, i.durationS);
+      // Within 5%. Scaling the source size alone was 16% low on the Opus clip and about 2.5x high on the PCM one.
+      expect(Math.abs(est - actual) / actual, `${name}: estimate ${est}, actual ${actual}`).toBeLessThan(0.05);
+    }
   });
 
   it('mixed AAC + PCM: the AAC track is copied bit for bit, only the PCM track is converted', async () => {
@@ -222,6 +292,20 @@ describe('runLossless cleanup never masks the real error (fake runner)', () => {
       .rejects.toMatchObject({ name: 'EngineError', code: 'disk-full' });
     await expect(runLossless(runner as never, { ...base, deleteFile: async () => { throw new Error('delete boom'); } }))
       .rejects.toMatchObject({ name: 'EngineError', code: 'disk-full' });
+  });
+});
+
+describe('runLossless progress (fake runner)', () => {
+  it('never reports 0: until the first real progress the save counts as starting', async () => {
+    const runner = { run: async (bin: string, _a: string[], o?: { onStdoutLine?: (l: string) => void }) => {
+      if (bin === 'ffprobe') return { code: 0, stdout: '1.000000\n', stderr: '' };
+      for (const l of ['out_time_us=N/A', 'out_time_us=0', 'out_time_us=1000000', 'progress=end']) o?.onStdoutLine?.(l);
+      return { code: 0, stdout: '', stderr: '' };
+    } };
+    const seen: number[] = [];
+    await runLossless(runner as never, { info: info(), startS: 1, endS: 3, sound: true, outPath: 'o.mp4',
+      deleteFile: async () => {}, onProgress: (f) => seen.push(f) });
+    expect(seen).toEqual([0.5, 1]);
   });
 });
 

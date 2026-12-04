@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { planSmall, videoKbpsFor, estimateSmallSeconds } from '../src/engine/sizing';
+import {
+  planSmall, videoKbpsFor, estimateSmallSeconds, SMALL, sourceVideoKbps, videoKbpsCap,
+} from '../src/engine/sizing';
 import type { MediaInfo } from '../src/engine/types';
 
 function info(width: number, height: number, fps: number): MediaInfo {
@@ -70,6 +72,57 @@ describe('planSmall', () => {
       for (const d of [10, 40, 120]) {
         expect(okPlan(info(w, h, 60), d).width % 2).toBe(0);
       }
+    }
+  });
+});
+
+describe('planSmall never asks for more than the source has', () => {
+  // The fixture h264_noaudio.mp4: 640x360 60 fps, 442,646 b/s video, 6 s, 337,137 bytes.
+  const noaudio = (): MediaInfo => ({
+    ...info(640, 360, 60), durationS: 6, sizeBytes: 337_137,
+    video: { ...info(640, 360, 60).video, bitrateBps: 442_646 },
+  });
+  it('caps at the source video bitrate (it asked for 20000k and wrote a file 10x the source)', () => {
+    expect(okPlan(noaudio(), 3, false)).toMatchObject({ width: 640, height: 360, fps: 60, videoKbps: 442 });
+    expect(okPlan(noaudio(), 6, true).videoKbps).toBe(442);
+  });
+  it('without a stream bitrate (Matroska) the whole-file average is the cap', () => {
+    const i = noaudio(); i.video.bitrateBps = null;
+    expect(sourceVideoKbps(i)).toBeCloseTo((337_137 * 8) / 6 / 1000, 6);
+    expect(okPlan(i, 3, false).videoKbps).toBe(Math.floor((337_137 * 8) / 6 / 1000));
+  });
+  it('with no bitrate and no size known, the bits-per-pixel ceiling still applies', () => {
+    const i = info(640, 360, 60); // sizeBytes 0, bitrateBps null
+    expect(sourceVideoKbps(i)).toBeNull();
+    expect(okPlan(i, 3, false).videoKbps).toBe(Math.floor((SMALL.bppCeiling * 640 * 360 * 60) / 1000)); // 2764
+  });
+  it('the ceiling is taken at the output size, after the 1080p and 60 fps caps', () => {
+    const i = info(3840, 2160, 120);
+    const p = okPlan(i, 30, true);
+    expect(p).toMatchObject({ width: 1920, height: 1080, fps: 60 });
+    expect(videoKbpsCap(i, { w: 1920, h: 1080, fps: 30 })).toBe(Math.floor((0.2 * 1920 * 1080 * 30) / 1000)); // 12441
+    expect(videoKbpsCap(i, { w: 1920, h: 1080, fps: 60 })).toBe(SMALL.maxVideoKbps);
+  });
+  it('never above maxVideoKbps, however high the source', () => {
+    const i = info(3440, 1440, 119.99); i.video.bitrateBps = 110_000_000;
+    expect(okPlan(i, 3, true).videoKbps).toBe(SMALL.maxVideoKbps);
+  });
+  it('the owner clip at 30 s is unchanged: the budget is lower than every cap', () => {
+    const i = info(3440, 1440, 119.99); i.video.bitrateBps = 110_000_000;
+    expect(okPlan(i, 30, true)).toMatchObject({ width: 2580, height: 1080, fps: 60, videoKbps: 4839 });
+  });
+  it('a low-bitrate 1080p60 source keeps 1080p60: the cap does not push it down the ladder', () => {
+    const i = info(1920, 1080, 60); i.video.bitrateBps = 3_000_000;
+    // 3000 kb/s is 0.024 bits per pixel at 1080p60, under the 0.025 step-down line, but the budget is not.
+    expect(okPlan(i, 10, true)).toMatchObject({ height: 1080, fps: 60, videoKbps: 3000 });
+  });
+  it('the cap only lowers, never raises, a bitrate the budget set', () => {
+    for (const d of [3, 10, 30, 60, 120, 250]) {
+      const i = noaudio();
+      const r = planSmall(i, d, true);
+      if (!r.ok) continue;
+      expect(r.plan.videoKbps).toBeLessThanOrEqual(videoKbpsFor(d, true));
+      expect(r.plan.videoKbps).toBeLessThanOrEqual(442);
     }
   });
 });

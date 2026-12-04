@@ -43,6 +43,13 @@ function gpuDecodeMayHaveFailed(stderr: string): boolean {
   return classifyFailure(stderr) === 'failed';
 }
 
+/*
+ * Progress contract for runLossless and runSmall: onProgress only ever gets a fraction in (0, 1], and only once
+ * ffmpeg has written output. Until the first call the save is still starting (process start, GPU set-up, the seek to
+ * the start point), so the UI shows that instead of a meter frozen at 0%.
+ */
+const started = (f: number | null): f is number => f !== null && f > 0;
+
 export async function runLossless(
   runner: ProcessRunner,
   p: {
@@ -64,7 +71,7 @@ export async function runLossless(
       signal: p.signal,
       onStdoutLine: (line) => {
         const f = parseProgress(line, totalS);
-        if (f !== null) p.onProgress?.(f);
+        if (started(f)) p.onProgress?.(f);
       },
     });
   } catch (e) {
@@ -103,7 +110,7 @@ export async function runSmall(
       signal: p.signal,
       onStdoutLine: (line) => {
         const f = parseProgress(line, durationS);
-        if (f === null) return;
+        if (!started(f)) return;
         p.onProgress?.(attempt === 0 ? f * 0.8 : 0.8 + f * 0.2);
       },
     });

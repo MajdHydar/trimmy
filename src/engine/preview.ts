@@ -52,10 +52,14 @@ export function proxyOnPlaybackError(info: MediaInfo, previewPath: string, proxy
   return !proxyTried && previewPath === info.path;
 }
 
+/** The proxy's scale filter. Quoted because the expression has a comma, which would otherwise split the chain. */
+export const PROXY_SCALE = "scale=-2:'min(540,trunc(ih/2)*2)'";
+
 export function proxyArgs(
   info: MediaInfo, outBase: string, encoder: H264Encoder | null,
 ): { args: string[]; outPath: string } {
-  const vf = [toneMapFilter(info), 'scale=-2:540', 'format=yuv420p'].filter(Boolean).join(',');
+  // 540 lines at most, never more than the source has (no upscaling), always even for 4:2:0.
+  const vf = [toneMapFilter(info), PROXY_SCALE, 'format=yuv420p'].filter(Boolean).join(',');
   const outPath = outBase + (encoder ? '.mp4' : '.webm');
   const args = ['-i', info.path, '-map', `0:${info.video.index}`, '-vf', vf];
   if (encoder) {

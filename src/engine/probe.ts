@@ -87,7 +87,9 @@ export function parseProbe(json: string, path: string): MediaInfo {
     },
     audio: streams
       .filter((s) => s.codec_type === 'audio')
-      .map((s) => ({ index: s.index, codec: s.codec_name ?? '', channels: s.channels ?? 0 })),
+      .map((s) => ({
+        index: s.index, codec: s.codec_name ?? '', channels: s.channels ?? 0, bitrateBps: positive(s.bit_rate),
+      })),
   };
 }
 

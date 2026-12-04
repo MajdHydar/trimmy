@@ -8,6 +8,9 @@ export const SMALL = {
   bppStepDown: 0.025,
   bppFloor: 0.012,
   maxVideoKbps: 20_000,
+  // Bits per pixel above which H.264 at these sizes gains nothing visible. Caps short selections of small sources,
+  // which the 19 MB budget alone would give tens of Mb/s.
+  bppCeiling: 0.2,
 } as const;
 
 export type SmallPlan = {
@@ -88,6 +91,30 @@ const bppOf = (kbps: number, s: { w: number; h: number; fps: number }) =>
 const meetsFloor = (durationS: number, sound: boolean, s: { w: number; h: number; fps: number }) =>
   bppOf(Math.ceil(rawVideoKbps(durationS, sound, SMALL.targetBytes)), s) >= SMALL.bppFloor;
 
+/**
+ * The source's video bitrate in kb/s: the stream's own figure, else the whole file's average (Matroska leaves the
+ * stream figure out; the average includes the audio, so it can only be higher). Null when neither is known.
+ */
+export function sourceVideoKbps(info: MediaInfo): number | null {
+  const bps = info.video.bitrateBps
+    ?? (info.sizeBytes > 0 && info.durationS > 0 ? (info.sizeBytes * 8) / info.durationS : null);
+  return bps !== null && Number.isFinite(bps) && bps > 0 ? bps / 1000 : null;
+}
+
+/**
+ * The most a small save's video may use at output step `s`: never more than the source itself has (re-encoding can
+ * only lose detail, so more bits just make a bigger file, up to 10x the source on short low-bitrate clips), never more
+ * than SMALL.bppCeiling at the output size, and never more than SMALL.maxVideoKbps.
+ */
+export function videoKbpsCap(info: MediaInfo, s: { w: number; h: number; fps: number }): number {
+  const src = sourceVideoKbps(info);
+  return Math.max(1, Math.floor(Math.min(
+    SMALL.maxVideoKbps,
+    src ?? Infinity,
+    (SMALL.bppCeiling * s.w * s.h * s.fps) / 1000,
+  )));
+}
+
 export function planSmall(
   info: MediaInfo,
   durationS: number,
@@ -98,10 +125,12 @@ export function planSmall(
   if (![width, height, fps].every((n) => Number.isFinite(n) && n > 0)) return { ok: false, maxDurationS: 0 };
 
   const ladder = steps(info);
+  // The ladder is chosen on the budget alone: a low-bitrate 1080p60 source keeps 1080p60 even though its capped
+  // bitrate is below the step-down threshold. The cap only lowers the bitrate of the step chosen.
   const kbps = videoKbpsFor(durationS, sound);
   const audioKbps = sound ? SMALL.audioKbps : null;
   const make = (s: { w: number; h: number; fps: number }): SmallPlan => ({
-    width: s.w, height: s.h, fps: s.fps, videoKbps: kbps, audioKbps,
+    width: s.w, height: s.h, fps: s.fps, videoKbps: Math.min(kbps, videoKbpsCap(info, s)), audioKbps,
   });
 
   const step = ladder.find((s) => bppOf(kbps, s) >= SMALL.bppStepDown);

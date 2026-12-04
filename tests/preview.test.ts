@@ -5,7 +5,7 @@ import { nodeRunner, ffmpegAvailable } from './helpers/nodeRunner';
 import { probe } from '../src/engine/probe';
 import { toneMapFilter } from '../src/engine/hdr';
 import {
-  joinPath, makeProxy, makeThumbnails, needsProxy, previewFiles, previewMime, proxyArgs, proxyOnPlaybackError,
+  joinPath, makeProxy, makeThumbnails, needsProxy, previewFiles, previewMime, PROXY_SCALE, proxyArgs, proxyOnPlaybackError,
   THUMB_COUNT, thumbnailArgs, thumbnailTimes, tidyPreviewFiles,
 } from '../src/engine/preview';
 import type { MediaInfo, ProcessRunner, RunResult } from '../src/engine/types';
@@ -99,7 +99,7 @@ describe('thumbnailArgs', () => {
 describe('proxyArgs', () => {
   it('10-bit is converted to yuv420p', () => {
     const { args, outPath } = proxyArgs(info('hevc', { bitDepth: 10 }), 'out/p', 'h264_nvenc');
-    expect(after(args, '-vf')).toBe('scale=-2:540,format=yuv420p');
+    expect(after(args, '-vf')).toBe("scale=-2:'min(540,trunc(ih/2)*2)',format=yuv420p");
     expect(outPath).toBe('out/p.mp4');
     expect(after(args, '-c:v')).toBe('h264_nvenc');
     expect(after(args, '-g')).toBe('15');
@@ -111,7 +111,10 @@ describe('proxyArgs', () => {
   it('HDR is tone mapped first', () => {
     const i = info('hevc', { bitDepth: 10, hdr: true });
     const vf = after(proxyArgs(i, 'p', 'h264_amf').args, '-vf');
-    expect(vf).toBe(`${toneMapFilter(i)},scale=-2:540,format=yuv420p`);
+    expect(vf).toBe(`${toneMapFilter(i)},${PROXY_SCALE},format=yuv420p`);
+  });
+  it('the scale caps the height at 540 and never upscales', () => {
+    expect(PROXY_SCALE).toBe("scale=-2:'min(540,trunc(ih/2)*2)'");
   });
   it('targets the probed video stream by index', () => {
     const i = info('hevc'); i.video.index = 2;
@@ -350,5 +353,22 @@ describe.skipIf(!hasFfmpeg)('preview integration', () => {
     const out = await probe(nodeRunner, outPath);
     expect(out.video.codec).toBe('vp9');
     expect(Math.abs(out.durationS - i.durationS)).toBeLessThanOrEqual(0.1);
+    // 640x360 stays 640x360 (it was upscaled to 960x540).
+    expect([out.video.width, out.video.height]).toEqual([640, 360]);
+  });
+
+  it('the proxy scale halves a tall source to 540 lines and keeps an odd-height one even', async () => {
+    for (const [s, want] of [['1920x1080', [960, 540]], ['320x241', [320, 240]]] as const) {
+      const src = `${TMP}/scale_${s}.mkv`;
+      const g = await nodeRunner.run('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', `testsrc2=s=${s}:r=10:d=0.3`,
+        '-c:v', 'ffv1', '-y', src]);
+      expect(g.code, g.stderr).toBe(0);
+      const i = await probe(nodeRunner, src);
+      const { args, outPath } = proxyArgs(i, `${TMP}/scale_${s}_proxy`, null);
+      const r = await nodeRunner.run('ffmpeg', args);
+      expect(r.code, r.stderr).toBe(0);
+      const out = await probe(nodeRunner, outPath);
+      expect([out.video.width, out.video.height], s).toEqual(want);
+    }
   });
 });
