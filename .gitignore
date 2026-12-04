@@ -1,1 +1,10 @@
 .superpowers/
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/binaries/*.exe
+src-tauri/LICENSES/FFMPEG-*
+.ffmpeg/
+.env*
+*.log
+tests/.tmp/
