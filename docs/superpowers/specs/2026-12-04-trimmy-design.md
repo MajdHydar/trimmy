@@ -70,11 +70,21 @@ Three states in one window. They match the mockup.
 - The **trim bar** shows a strip of thumbnails across the whole clip. There
   are two accent-coloured handles. Outside the selection is darkened, and a
   white line marks the playhead. Clicking the bar moves the playhead.
-  Dragging a handle scrubs the preview to that point.
+  Dragging a handle scrubs the preview to that point. The thumbnail strip
+  is inset by one handle width at each end, so with nothing trimmed the
+  handles sit inside the bar, level with the preview's edges (changed after
+  build verification, 2026-12-04).
 - Below the bar: "Start 0:12.25", "Keeping 29.4 s of 1:30", "End 0:41.65".
 - **Keyboard** (for people who look for it; no UI needed): Left/Right moves
   the last-touched handle by one frame, Shift+Left/Right by one second.
+  Tab and Shift+Tab cycle through the screen's controls and wrap round at
+  either end, never leaving focus on nothing. A handle grabbed with the mouse
+  shows no focus ring until a key is pressed on it (changed after build
+  verification, 2026-12-04).
 - **Sound toggle**. Off means the saved file has no audio, in both save modes.
+  A clip with no audio track opens with the toggle off and disabled; its
+  tooltip and screen-reader description say "This video has no sound."
+  (changed after build verification, 2026-12-04).
 - **Two save buttons**, side by side. Each shows its result before you press it:
   - **Save in full quality** (accent button): "About 385 MB, identical to
     the original. Takes about 2 seconds." The size is calculated from the
@@ -86,6 +96,13 @@ Three states in one window. They match the mockup.
     and also suits WhatsApp.
 - While saving, the pressed button becomes a progress bar with a Cancel
   link. The rest of the screen is disabled.
+  The progress card takes exactly the button's place and size, so nothing
+  on the screen moves when a save starts or ends, and everything except the
+  progress card is dimmed like a disabled button (changed after build
+  verification, 2026-12-04).
+- The two save buttons' titles line up at the top even when their lines
+  wrap differently, and their lines wrap so a single word is not left on a
+  line of its own (changed after build verification, 2026-12-04).
 - **Clean-cut-point note**: the full-quality start has to fall on a keyframe
   (see 4.1). If that moves the start more than 0.5 s earlier than the
   handle, the full-quality button's line says so, e.g. "Starts 2.1 s earlier
@@ -187,7 +204,10 @@ Decided parts:
   local asset protocol. If the codec check fails (HEVC without the
   extension, unusual MKV), ffmpeg makes a fast low-resolution H.264 preview
   copy in a temp folder, with "Preparing preview…" shown. Exports always
-  use the original file.
+  use the original file. If the original passes the codec check but then
+  fails to play, the copy is made from the Trim screen, and the preview
+  area says "Preparing preview…" until it is ready (changed after build
+  verification, 2026-12-04).
 - **Engine**: `ffmpeg.exe` and `ffprobe.exe` shipped beside the app and run
   as separate processes (Tauri sidecar). Pin one FFmpeg 9.x build.
 - **FFmpeg build**: an LGPL Windows build (BtbN), the shared variant: small

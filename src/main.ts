@@ -21,10 +21,12 @@ import {
 import { tauriRunner } from './platform/tauriRunner';
 import { fill, S } from './strings';
 import { renderEmpty, renderLoading } from './ui/empty';
+import { keepTabInside } from './ui/focus';
 import { fileName, renderSaved } from './ui/saved';
 import { TrimView } from './ui/trim';
 
 const root = document.getElementById('app') as HTMLElement;
+keepTabInside(root);
 
 let state: AppState = { kind: 'empty' };
 let encoder: H264Encoder | null | undefined; // undefined while detection runs
@@ -310,11 +312,13 @@ function previewFailed(info: Trim['info']): void {
   mine.proxyTried = true;
   const dir = mine.dir;
   const live = () => session === mine && trimOf(state)?.info === info;
+  dispatch({ type: 'preparingPreview', on: true });
   // makeProxy never rejects; on failure the original stays (saving works without a preview).
   const run = encoderReady.then((enc) => (live() ? makeProxy(tauriRunner, info, dir, enc, mine.abort.signal) : null));
   mine.tasks.push(run);
   void run.then((proxy) => {
-    if (proxy && live()) dispatch({ type: 'previewReady', previewPath: proxy });
+    if (!live()) return;
+    dispatch(proxy ? { type: 'previewReady', previewPath: proxy } : { type: 'preparingPreview', on: false });
   });
 }
 

@@ -64,6 +64,8 @@ html.mica body { background: transparent; }
 .btn:focus-visible, .link:focus-visible, .toggle:focus-visible, .handle:focus-visible {
   outline: 2px solid var(--text); outline-offset: 2px;
 }
+/* A handle focused by a mouse press (ui/focus.ts) shows no ring until a key is pressed on it. */
+.handle.by-pointer:focus-visible { outline: none; }
 
 /* 1. empty */
 .drop {
@@ -89,8 +91,17 @@ html.mica body { background: transparent; }
 .video .close:active { background: rgba(20, 20, 20, 0.92); }
 .video .close:disabled { cursor: default; opacity: 0.5; }
 .video .close:focus-visible { outline: 2px solid #FFFFFF; outline-offset: 2px; box-shadow: 0 0 0 5px rgba(0, 0, 0, 0.45); }
+/* The original would not play after all and a preview copy is being made. Covers any stale frame; the box is
+   black in both themes. */
+.video .preparing {
+  position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center;
+  background: #000; color: rgba(255, 255, 255, 0.72); pointer-events: none;
+}
 
 .trim { margin: 16px 0 8px; position: relative; height: 60px; flex: none; cursor: pointer; touch-action: none; }
+/* The part of the bar that maps to the clip's time. Inset by the 14 px handle width (HANDLE_W in ui/trim.ts) so
+   the handles stay inside the bar, and so inside the video's edges, at start 0 and at the end. */
+.track { position: absolute; inset: 0 14px; }
 .strip { position: absolute; inset: 8px 0; border-radius: 4px; overflow: hidden; display: flex; background: var(--stroke); }
 .strip img { flex: 1 1 0; min-width: 0; height: 100%; object-fit: cover; border-right: 1px solid #111; pointer-events: none; }
 .strip img:last-child { border-right: 0; }
@@ -113,12 +124,22 @@ html.mica body { background: transparent; }
 .sw::after { content: ""; position: absolute; top: 4px; left: 4px; width: 10px; height: 10px; border-radius: 50%; background: var(--text-2); transition: left .12s, background-color .12s; }
 .toggle[aria-checked='true'] .sw { background: var(--accent); border-color: var(--accent); }
 .toggle[aria-checked='true'] .sw::after { left: 23px; top: 3px; width: 12px; height: 12px; background: var(--on-accent); }
+/* A clip with no audio track. */
+.toggle:disabled { cursor: default; opacity: 0.5; }
 
 .saves { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; flex: none; }
+/* The save button and its progress card share one cell and swap with visibility, so the slot always has the
+   height of the taller of the two and the layout does not move when a save starts or ends. */
 .slot { display: grid; }
-.save { text-align: left; display: block; padding: 14px 16px; border-radius: 6px; line-height: 1.35; width: 100%; }
+.slot > * { grid-area: 1 / 1; }
+.slot > .off { visibility: hidden; }
+/* Titles sit at the top, so the two buttons' titles line up when their lines wrap differently. */
+.save {
+  text-align: left; display: flex; flex-direction: column; justify-content: flex-start; align-items: stretch; gap: 0;
+  padding: 14px 16px; border-radius: 6px; line-height: 1.35; width: 100%;
+}
 .save .t { display: block; font: 600 16px/1.25 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; margin-bottom: 3px; }
-.save .s { display: block; font-size: 13px; }
+.save .s { display: block; font-size: 13px; text-wrap: pretty; }
 .save.accent .s { color: color-mix(in srgb, var(--on-accent) 78%, var(--accent)); }
 .save:not(.accent) .s { color: var(--text-3); }
 .save .note { margin-top: 3px; }
@@ -129,6 +150,12 @@ html.mica body { background: transparent; }
 .meter { height: 4px; border-radius: 2px; background: var(--stroke); overflow: hidden; }
 .meter i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 2px; transition: width .2s linear; }
 .saves + .error { margin-top: 10px; }
+
+/* While a save runs everything but its progress card is inert: show it disabled, as .btn:disabled does. A control
+   that is disabled anyway is not dimmed twice. */
+.trim-view [inert] { opacity: 0.5; cursor: default; }
+.trim-view [inert] * { cursor: default; }
+.trim-view [inert] :disabled { opacity: 1; }
 
 /* 3. saved */
 .done { flex: 1 1 auto; display: grid; place-content: center; text-align: center; gap: 8px; padding: 16px; }

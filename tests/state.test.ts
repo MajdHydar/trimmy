@@ -79,6 +79,37 @@ describe('reduce', () => {
     expect(asTrim(reduce(off, { type: 'toggleSound' })).sound).toBe(true);
   });
 
+  it('a clip with no audio track opens with sound off, and toggleSound leaves it off', () => {
+    const silent: MediaInfo = { ...info, audio: [] };
+    const s = asTrim(reduce({ kind: 'loading', path: silent.path }, { type: 'loaded', info: silent, previewPath: silent.path }));
+    expect(s.sound).toBe(false);
+    expect(reduce(s, { type: 'toggleSound' })).toBe(s);
+  });
+
+  it('preparingPreview shows the late preview copy being made, and previewReady or off clears it', () => {
+    const proxy = 'C:\\Temp\\trimmy\\ab12\\preview.mp4';
+    const t = trim({ start: 5, end: 20 });
+    const on = asTrim(reduce(t, { type: 'preparingPreview', on: true }));
+    expect(on).toEqual({ ...t, preparing: true });
+    const ready = asTrim(reduce(on, { type: 'previewReady', previewPath: proxy }));
+    expect(ready).toEqual({ ...t, previewPath: proxy });
+    expect('preparing' in ready).toBe(false);
+    const off = asTrim(reduce(on, { type: 'preparingPreview', on: false }));
+    expect(off).toEqual(t);
+    expect('preparing' in off).toBe(false);
+  });
+
+  it('preparingPreview also goes through during a save and on Saved', () => {
+    const saving = reduce(trim(), { type: 'saveStarted', mode: 'full' });
+    expect(asTrim(reduce(saving, { type: 'preparingPreview', on: true }))).toMatchObject({ preparing: true, saving: { mode: 'full' } });
+    const saved = reduce(reduce(saving, { type: 'preparingPreview', on: true }), { type: 'saveDone', outPath: 'o.mp4', bytes: 1 });
+    expect(saved).toMatchObject({ kind: 'saved', back: { preparing: true } });
+    const off = reduce(saved, { type: 'preparingPreview', on: false });
+    expect(off.kind).toBe('saved');
+    expect(asTrim(reduce(off, { type: 'back' })).preparing).toBeUndefined();
+    expect(reduce({ kind: 'empty' }, { type: 'preparingPreview', on: true })).toEqual({ kind: 'empty' });
+  });
+
   it('saveStarted, saveProgress, saveDone gives saved; back returns the same trim without saving', () => {
     const t = trim({ start: 12.25, end: 41.65, sound: false, error: 'old' });
     let s = reduce(t, { type: 'saveStarted', mode: 'full' });

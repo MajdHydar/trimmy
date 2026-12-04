@@ -15,6 +15,7 @@ export const S = {
   keeping: 'Keeping {len} of {total}',
   playSelection: 'Play selection',
   sound: 'Sound',
+  noSound: 'This video has no sound.',
 
   saveFull: 'Save in full quality',
   // {time} is secondsMany or secondsOne, so the line reads "Takes about 2 seconds." / "Takes about 1 second."
