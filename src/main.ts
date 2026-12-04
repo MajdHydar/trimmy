@@ -181,7 +181,8 @@ async function openFile(path: string): Promise<void> {
   try {
     const info = await probe(tauriRunner, path);
     if (!live()) return;
-    const dir = await tempDir(cacheId(path, info.sizeBytes));
+    const cacheSub = cacheId(path, info.sizeBytes);
+    const dir = await tempDir(cacheSub);
     let previewPath = path;
     if (needsProxy(info, canPlay)) {
       preparing = true;
@@ -194,7 +195,9 @@ async function openFile(path: string): Promise<void> {
     }
     preparing = false;
     dispatch({ type: 'loaded', info, previewPath });
-    makeThumbnails(tauriRunner, info, dir).then((thumbs) => {
+    // temp_dir creates the folder (again, if it was cleaned up meanwhile); delete_file tidies a failed run.
+    const thumbFs = { ensureDir: async () => { await tempDir(cacheSub); }, deleteFile };
+    makeThumbnails(tauriRunner, info, dir, thumbFs).then((thumbs) => {
       if (live()) dispatch({ type: 'thumbsReady', thumbs });
     }).catch(() => {});
   } catch (e) {

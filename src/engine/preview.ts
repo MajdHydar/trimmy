@@ -9,15 +9,37 @@ const CODEC_STRING: Record<string, string> = {
   vp9: 'vp09.00.10.08',
 };
 
-/** The MIME string to ask the webview about. Any mkv container is reported as Matroska, which webviews cannot play. */
+const WEBM_AUDIO = new Set(['opus', 'vorbis']);
+
+/** The webm codecs string, or null when the stream mix is not webm (VP8/VP9/AV1 video, Opus/Vorbis audio). */
+function webmCodecs(info: MediaInfo): string | null {
+  const ten = info.video.bitDepth > 8;
+  const video: Record<string, string> = {
+    vp8: 'vp8',
+    vp9: ten ? 'vp09.02.10.10' : 'vp09.00.10.08',
+    av1: ten ? 'av01.0.08M.10' : 'av01.0.08M.08',
+  };
+  const v = video[info.video.codec];
+  if (!v || !info.audio.every((a) => WEBM_AUDIO.has(a.codec))) return null;
+  return [v, ...new Set(info.audio.map((a) => a.codec))].join(',');
+}
+
+/**
+ * The MIME string to ask the webview about. Matroska holding only webm codecs is asked about as webm, which webviews
+ * play; any other mkv is reported as Matroska, which they cannot.
+ */
 export function previewMime(info: MediaInfo): string {
-  if (info.container.includes('matroska')) return 'video/x-matroska';
+  if (info.container.includes('matroska')) {
+    const webm = webmCodecs(info);
+    return webm ? `video/webm; codecs="${webm}"` : 'video/x-matroska';
+  }
   const c = CODEC_STRING[info.video.codec];
   return c ? `video/mp4; codecs="${c}"` : 'video/mp4';
 }
 
+/** HDR always gets the tone-mapped proxy: a webview that "can play" HDR still shows it washed out on an SDR page. */
 export function needsProxy(info: MediaInfo, canPlay: (mime: string) => boolean): boolean {
-  return !canPlay(previewMime(info));
+  return info.video.isHdr || !canPlay(previewMime(info));
 }
 
 export function proxyArgs(
@@ -79,19 +101,45 @@ export async function makeProxy(
 /** How many thumbnails the trim bar shows. */
 export const THUMB_COUNT = 12;
 
+/** Folder operations makeThumbnails needs; the webview passes Tauri commands, tests pass node:fs. */
+export interface ThumbFs {
+  ensureDir: (dir: string) => Promise<void>;
+  deleteFile: (path: string) => Promise<void>;
+}
+
+/**
+ * Makes `count` thumbnails in `dir` (created if missing). On the first failure no further ffmpeg runs start; once the
+ * runs already going have finished, every thumbnail file is removed and the first error is thrown.
+ */
 export async function makeThumbnails(
-  runner: ProcessRunner, info: MediaInfo, dir: string, count = THUMB_COUNT, concurrency = 4,
+  runner: ProcessRunner, info: MediaInfo, dir: string, fs: ThumbFs, count = THUMB_COUNT, concurrency = 4,
 ): Promise<string[]> {
   const times = thumbnailTimes(info.durationS, count);
   const paths = times.map((_, i) => joinPath(dir, `thumb-${String(i).padStart(2, '0')}.jpg`));
+  await fs.ensureDir(dir);
   let next = 0;
+  let failure: unknown = null;
   const worker = async () => {
-    while (next < count) {
+    while (failure === null && next < count) {
       const i = next++;
-      const r = await runner.run('ffmpeg', thumbnailArgs(info.path, times[i], paths[i], info.video.index));
-      if (r.code !== 0) throw new EngineError('failed', `thumbnail ${i} failed`);
+      try {
+        const r = await runner.run('ffmpeg', thumbnailArgs(info.path, times[i], paths[i], info.video.index));
+        if (r.code !== 0) throw new EngineError('failed', `thumbnail ${i} failed`);
+      } catch (e) {
+        failure ??= e;
+      }
     }
   };
   await Promise.all(Array.from({ length: Math.min(concurrency, count) }, worker));
+  if (failure !== null) {
+    for (const p of paths) {
+      try {
+        await fs.deleteFile(p);
+      } catch {
+        // best effort: the thumbnail error is the one to report
+      }
+    }
+    throw failure;
+  }
   return paths;
 }

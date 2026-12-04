@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll } from 'vitest';
-import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { mkdir, unlink } from 'node:fs/promises';
 import { nodeRunner, ffmpegAvailable } from './helpers/nodeRunner';
 import { probe } from '../src/engine/probe';
 import { toneMapFilter } from '../src/engine/hdr';
@@ -11,6 +12,10 @@ import type { MediaInfo, ProcessRunner, RunResult } from '../src/engine/types';
 const FIX = 'tests/fixtures';
 const TMP = 'tests/.tmp/preview';
 const hasFfmpeg = ffmpegAvailable();
+const nodeFs = {
+  ensureDir: async (d: string) => { await mkdir(d, { recursive: true }); },
+  deleteFile: async (p: string) => { await unlink(p).catch((e) => { if (e.code !== 'ENOENT') throw e; }); },
+};
 
 function info(codec: string, o: { container?: string; bitDepth?: 8 | 10; hdr?: boolean } = {}): MediaInfo {
   const hdr = !!o.hdr;
@@ -38,6 +43,32 @@ describe('needsProxy', () => {
   it('h264 the webview can play', () => {
     expect(needsProxy(info('h264'), (m) => m.includes('avc1'))).toBe(false);
   });
+  it('HDR always gets a tone-mapped proxy, even when canPlayType says yes', () => {
+    expect(needsProxy(info('h264', { bitDepth: 10, hdr: true }), () => true)).toBe(true);
+    expect(needsProxy(info('hevc', { bitDepth: 10, hdr: true }), () => true)).toBe(true);
+  });
+  it('webm the webview can play is not proxied', () => {
+    const webm = info('vp9', { container: 'matroska,webm' });
+    webm.audio = [{ index: 1, codec: 'opus', channels: 2 }];
+    const webmOnly = (m: string) => m.startsWith('video/webm');
+    expect(needsProxy(webm, webmOnly)).toBe(false);
+    expect(needsProxy(webm, () => false)).toBe(true);
+  });
+});
+
+describe('previewMime for webm codecs in Matroska', () => {
+  const webm = (codec: string, audio: string[] = ['opus'], bitDepth: 8 | 10 = 8) => {
+    const i = info(codec, { container: 'matroska,webm', bitDepth });
+    i.audio = audio.map((c, n) => ({ index: n + 1, codec: c, channels: 2 }));
+    return i;
+  };
+  it('vp9 + opus', () => expect(previewMime(webm('vp9'))).toBe('video/webm; codecs="vp09.00.10.08,opus"'));
+  it('10-bit vp9 uses profile 2', () => expect(previewMime(webm('vp9', [], 10))).toBe('video/webm; codecs="vp09.02.10.10"'));
+  it('vp8 + vorbis', () => expect(previewMime(webm('vp8', ['vorbis']))).toBe('video/webm; codecs="vp8,vorbis"'));
+  it('av1, two opus tracks listed once', () => {
+    expect(previewMime(webm('av1', ['opus', 'opus']))).toBe('video/webm; codecs="av01.0.08M.08,opus"');
+  });
+  it('vp9 with AAC audio is not webm', () => expect(previewMime(webm('vp9', ['aac']))).toBe('video/x-matroska'));
 });
 
 describe('thumbnailTimes', () => {
@@ -104,13 +135,66 @@ const fakeRunner = (run: ProcessRunner['run']): ProcessRunner & { calls: string[
 };
 const ok = (code = 0): Promise<RunResult> => Promise.resolve({ code, stdout: '', stderr: '' });
 
+const fakeFs = (deleteImpl?: (p: string) => Promise<void>) => {
+  const log: string[] = [];
+  return {
+    log,
+    ensureDir: async (d: string) => { log.push(`mkdir ${d}`); },
+    deleteFile: async (p: string) => { log.push(`rm ${p}`); if (deleteImpl) await deleteImpl(p); },
+  };
+};
+
 describe('makeThumbnails count', () => {
   it('makes THUMB_COUNT thumbnails by default', async () => {
     const r = fakeRunner(() => ok());
-    const files = await makeThumbnails(r, info('h264'), 'dir');
+    const files = await makeThumbnails(r, info('h264'), 'dir', fakeFs());
     expect(THUMB_COUNT).toBe(12);
     expect(files).toHaveLength(THUMB_COUNT);
     expect(r.calls).toHaveLength(THUMB_COUNT);
+  });
+});
+
+describe('makeThumbnails failure handling', () => {
+  it('creates the folder before the first ffmpeg run', async () => {
+    const fs = fakeFs();
+    let mkdirBeforeRun = false;
+    const r = fakeRunner(() => { mkdirBeforeRun = fs.log[0] === 'mkdir dir'; return ok(); });
+    await makeThumbnails(r, info('h264'), 'dir', fs, 2, 1);
+    expect(mkdirBeforeRun).toBe(true);
+    expect(fs.log.filter((l) => l.startsWith('rm'))).toEqual([]);
+  });
+  it('stops spawning after the first failure', async () => {
+    const r = fakeRunner(() => ok(1));
+    await expect(makeThumbnails(r, info('h264'), 'dir', fakeFs(), 12, 1)).rejects.toMatchObject({ name: 'EngineError' });
+    expect(r.calls).toHaveLength(1);
+    const r4 = fakeRunner(() => ok(1));
+    await expect(makeThumbnails(r4, info('h264'), 'dir', fakeFs(), 12, 4)).rejects.toMatchObject({ name: 'EngineError' });
+    expect(r4.calls.length).toBeLessThanOrEqual(4);
+  });
+  it('a runner that cannot start counts as a failure too', async () => {
+    const r = fakeRunner(() => Promise.reject(new Error('spawn failed')));
+    await expect(makeThumbnails(r, info('h264'), 'dir', fakeFs(), 12, 1)).rejects.toBeTruthy();
+    expect(r.calls).toHaveLength(1);
+  });
+  it('removes every thumbnail path after a failure, waiting for in-flight runs first', async () => {
+    const fs = fakeFs();
+    let n = 0;
+    const r = fakeRunner(async () => {
+      const mine = n++;
+      await new Promise((res) => setTimeout(res, mine === 0 ? 1 : 20));
+      fs.log.push(`done ${mine}`);
+      return { code: mine === 0 ? 1 : 0, stdout: '', stderr: '' };
+    });
+    await expect(makeThumbnails(r, info('h264'), 'dir', fs, 4, 2)).rejects.toMatchObject({ name: 'EngineError' });
+    const firstRm = fs.log.findIndex((l) => l.startsWith('rm'));
+    expect(fs.log.lastIndexOf('done 1')).toBeLessThan(firstRm);
+    expect(fs.log.filter((l) => l.startsWith('rm'))).toEqual(
+      [0, 1, 2, 3].map((i) => `rm ${joinPath('dir', `thumb-0${i}.jpg`)}`));
+  });
+  it('a delete that throws during cleanup does not hide the thumbnail error', async () => {
+    const fs = fakeFs(async () => { throw new Error('delete boom'); });
+    await expect(makeThumbnails(fakeRunner(() => ok(1)), info('h264'), 'dir', fs, 2, 1))
+      .rejects.toMatchObject({ name: 'EngineError', code: 'failed' });
   });
 });
 
@@ -139,13 +223,27 @@ describe.skipIf(!hasFfmpeg)('preview integration', () => {
     mkdirSync(TMP, { recursive: true });
   });
 
-  it('makes 12 thumbnails', async () => {
+  it('makes 12 thumbnails, creating the folder', async () => {
     const i = await probe(nodeRunner, `${FIX}/h264_aac.mp4`);
-    const dir = `${TMP}/A Gentlemen's ملف thumbs`;
-    mkdirSync(dir, { recursive: true });
-    const files = await makeThumbnails(nodeRunner, i, dir);
+    const dir = `${TMP}/A Gentlemen's ملف thumbs/new`;
+    expect(existsSync(dir)).toBe(false);
+    const files = await makeThumbnails(nodeRunner, i, dir, nodeFs);
     expect(files).toHaveLength(12);
     for (const f of files) expect(existsSync(f), f).toBe(true);
+  });
+
+  it('a failure part-way leaves no thumbnails behind', async () => {
+    const i = await probe(nodeRunner, `${FIX}/h264_aac.mp4`);
+    const dir = `${TMP}/thumbs fail`;
+    let n = 0;
+    // The third run gets a missing input, so ffmpeg fails after two thumbnails were written.
+    const flaky: ProcessRunner = { run: (bin, args, opts) => {
+      const a = n++ === 2 ? args.map((x) => (x === i.path ? `${TMP}/missing.mp4` : x)) : args;
+      return nodeRunner.run(bin, a, opts);
+    } };
+    await expect(makeThumbnails(flaky, i, dir, nodeFs, 6, 1)).rejects.toMatchObject({ name: 'EngineError' });
+    expect(n).toBe(3);
+    expect(readdirSync(dir)).toEqual([]);
   });
 
   it('VP9 proxy of the HEVC fixture keeps the duration', async () => {
