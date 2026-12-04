@@ -15,6 +15,7 @@ interface RawStream {
   pix_fmt?: string;
   bits_per_raw_sample?: string;
   bit_rate?: string;
+  duration?: string;
   color_transfer?: string;
   color_primaries?: string;
   color_space?: string;
@@ -28,6 +29,11 @@ function parseRate(s: string | undefined): number {
   if (!Number.isFinite(n)) return 0;
   if (d === undefined) return n;
   return d ? n / d : 0;
+}
+
+function positive(s: string | undefined): number | null {
+  const n = Number(s);
+  return s !== undefined && Number.isFinite(n) && n > 0 ? n : null;
 }
 
 function tag(v: string | undefined): string | null {
@@ -56,10 +62,13 @@ export function parseProbe(json: string, path: string): MediaInfo {
   const transfer = tag(v.color_transfer);
   const br = Number(v.bit_rate);
   const fmt = doc.format ?? {};
+  // Some containers leave the format duration out (or N/A): fall back to the video stream's own duration.
+  const durationS = positive(fmt.duration) ?? positive(v.duration);
+  if (durationS === null) throw new EngineError('unreadable', 'ffprobe reported no duration');
 
   return {
     path,
-    durationS: Number(fmt.duration) || 0,
+    durationS,
     sizeBytes: Number(fmt.size) || 0,
     container: fmt.format_name ?? '',
     video: {
@@ -90,6 +99,10 @@ export function classifyFailure(stderr: string): EngineErrorCode {
 
 export async function probe(runner: ProcessRunner, path: string): Promise<MediaInfo> {
   const r = await runner.run('ffprobe', probeArgs(path));
-  if (r.code !== 0) throw new EngineError('unreadable', r.stderr.trim());
+  if (r.code !== 0) {
+    // A file another app holds open is worth saying so; every other ffprobe failure means we cannot read it.
+    const code = classifyFailure(r.stderr) === 'in-use' ? 'in-use' : 'unreadable';
+    throw new EngineError(code, r.stderr.trim());
+  }
   return parseProbe(r.stdout, path);
 }

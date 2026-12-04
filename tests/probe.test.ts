@@ -65,6 +65,34 @@ describe('parseProbe', () => {
   });
 });
 
+describe('parseProbe failures and fallbacks', () => {
+  const video = { index: 0, codec_type: 'video', codec_name: 'h264', width: 10, height: 10, avg_frame_rate: '30/1' };
+  it('invalid JSON is unreadable', () => {
+    expect(() => parseProbe('not json {', 'x.mp4')).toThrowError(expect.objectContaining({ name: 'EngineError', code: 'unreadable' }));
+  });
+  it('missing format duration falls back to the video stream duration', () => {
+    const doc = { streams: [{ ...video, duration: '12.345' }], format: { format_name: 'matroska,webm', size: '10' } };
+    expect(parseProbe(JSON.stringify(doc), 'x.mkv').durationS).toBeCloseTo(12.345);
+    const na = { streams: [{ ...video, duration: '7.5' }], format: { format_name: 'matroska,webm', duration: 'N/A' } };
+    expect(parseProbe(JSON.stringify(na), 'x.mkv').durationS).toBeCloseTo(7.5);
+  });
+  it('no duration anywhere is unreadable, not a 0 s clip', () => {
+    const doc = { streams: [video], format: { format_name: 'matroska,webm' } };
+    expect(() => parseProbe(JSON.stringify(doc), 'x.mkv')).toThrowError(expect.objectContaining({ code: 'unreadable' }));
+  });
+});
+
+describe('probe failures (fake runner)', () => {
+  const fail = (stderr: string) => ({ run: async () => ({ code: 1, stdout: '', stderr }) });
+  it('a file held open by another app is in-use', async () => {
+    await expect(probe(fail('x.mp4: Permission denied'), 'x.mp4')).rejects.toMatchObject({ code: 'in-use' });
+  });
+  it('anything else stays unreadable', async () => {
+    await expect(probe(fail('x.mp4: Invalid data found when processing input'), 'x.mp4'))
+      .rejects.toMatchObject({ code: 'unreadable' });
+  });
+});
+
 describe('classifyFailure', () => {
   it('maps known stderr text', () => {
     expect(classifyFailure('av_write_frame(): No space left on device')).toBe('disk-full');

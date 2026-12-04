@@ -163,7 +163,9 @@ function watchKeyframe(): void {
 
 // ---------- opening a file ----------
 
-const PROBE_ERRORS: Partial<Record<EngineErrorCode, string>> = { 'no-video': S.noVideo, unreadable: S.unreadable };
+const PROBE_ERRORS: Partial<Record<EngineErrorCode, string>> = {
+  'no-video': S.noVideo, unreadable: S.unreadable, 'in-use': S.inUse,
+};
 
 const canPlay = (mime: string) => document.createElement('video').canPlayType(mime) !== '';
 
