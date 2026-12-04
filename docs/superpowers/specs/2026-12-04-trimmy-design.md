@@ -177,7 +177,10 @@ Decided parts:
   use the original file.
 - **Engine**: `ffmpeg.exe` and `ffprobe.exe` shipped beside the app and run
   as separate processes (Tauri sidecar). Pin one FFmpeg 9.x build.
-- **FFmpeg build**: an LGPL Windows build (BtbN). It includes NVENC, AMF,
+- **FFmpeg build**: an LGPL Windows build (BtbN), the shared variant: small
+  `ffmpeg.exe` and `ffprobe.exe` plus the FFmpeg DLLs (avcodec, avformat and
+  the rest) in the same folder. The static variant puts every library into
+  each exe and pushes the installer past ~80 MB. It includes NVENC, AMF,
   QSV and Media Foundation encoders, and no libx264 is needed.
 - **License**: MIT for Trimmy. Each release ships FFmpeg's licence, its
   build configuration, and the matching FFmpeg source archive.

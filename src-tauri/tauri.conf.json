@@ -39,7 +39,7 @@
       "icons/icon.ico"
     ],
     "externalBin": ["binaries/ffmpeg", "binaries/ffprobe"],
-    "resources": { "LICENSES/": "LICENSES/" },
+    "resources": { "LICENSES/": "LICENSES/", "ffmpeg-dlls/*.dll": "" },
     "windows": {
       "nsis": {
         "installMode": "currentUser",

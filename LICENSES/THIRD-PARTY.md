@@ -2,7 +2,7 @@
 
 Trimmy's own code is released under the MIT License (see [`LICENSE`](../LICENSE)).
 
-Trimmy ships two programs it did not write: `ffmpeg.exe` and `ffprobe.exe` from FFmpeg. They are unmodified, and Trimmy runs them as separate programs. Each Trimmy release attaches the files below so the exact FFmpeg build can be traced back to its source.
+Trimmy ships two programs it did not write, `ffmpeg.exe` and `ffprobe.exe` from FFmpeg, together with the FFmpeg libraries they load: `avcodec`, `avdevice`, `avfilter`, `avformat`, `avutil`, `swresample` and `swscale`, as DLLs in the same folder. They are unmodified, and Trimmy runs the two programs as separate processes; Trimmy itself does not link to FFmpeg. Because the libraries are separate DLLs, they can be replaced with a compatible build. Each Trimmy release attaches the files below so the exact FFmpeg build can be traced back to its source.
 
 ## FFmpeg
 
@@ -12,8 +12,8 @@ Trimmy ships two programs it did not write: `ffmpeg.exe` and `ffprobe.exe` from 
 | Version | `n9.1-7-gb19b76de55` (FFmpeg 9.1 release branch) |
 | Commit | [`b19b76de5528db185d0887a931957afbb16d3194`](https://github.com/FFmpeg/FFmpeg/tree/b19b76de5528db185d0887a931957afbb16d3194) |
 | Source archive | `ffmpeg-source-b19b76de5528db185d0887a931957afbb16d3194.tar.gz`, attached to each release, downloaded from `https://github.com/FFmpeg/FFmpeg/archive/b19b76de5528db185d0887a931957afbb16d3194.tar.gz` |
-| Build | `ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-9.1.zip` (SHA-256 `b6542fbb6d391bab3c52f77210e2403b3804b90241c3099f8497d8f4ca772536`) |
-| Built by | [FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds) (formerly `BtbN/FFmpeg-Builds`), release tag [`autobuild-2026-11-30-12-45`](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-11-30-12-45), variant `win64-lgpl` with the `9.1` add-in |
+| Build | `ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1.zip` (SHA-256 `6a8af335105d39a89a4314b03d913e5e2d37a54301ba3c88e9d4a02b04fdced7`) |
+| Built by | [FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds) (formerly `BtbN/FFmpeg-Builds`), release tag [`autobuild-2026-11-30-12-45`](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-11-30-12-45), variant `win64-lgpl-shared` with the `9.1` add-in. The `lgpl-shared` variant is the `lgpl` variant configured with `--enable-shared --disable-static`. |
 | Build scripts | [`FFmpeg-Builds/FFmpeg-Builds` at `autobuild-2026-11-30-12-45`](https://github.com/FFmpeg-Builds/FFmpeg-Builds/tree/autobuild-2026-11-30-12-45) |
 | Build configuration | `FFMPEG-BUILDCONF.txt`, the output of `ffmpeg -buildconf` for the shipped binary |
 
@@ -21,7 +21,7 @@ Trimmy ships two programs it did not write: `ffmpeg.exe` and `ffprobe.exe` from 
 
 ## Libraries built into FFmpeg
 
-The `win64-lgpl` build links the libraries below statically into `ffmpeg.exe` and `ffprobe.exe`. This list was read from the FFmpeg-Builds scripts at tag `autobuild-2026-11-30-12-45`: it contains every stage whose `ffbuild_enabled` check passes for target `win64`, variant `lgpl` and FFmpeg 9.1, and that the final stage depends on directly or through another library. `FFMPEG-BUILDCONF.txt` is the binary's own record of which of them FFmpeg was configured with.
+The `win64-lgpl-shared` build links the libraries below statically into the FFmpeg DLLs that ship beside `ffmpeg.exe` and `ffprobe.exe`. This list was read from the FFmpeg-Builds scripts at tag `autobuild-2026-11-30-12-45`: it contains every stage whose `ffbuild_enabled` check passes for target `win64`, variant `lgpl` (the checks match `lgpl-shared` the same way) and FFmpeg 9.1, and that the final stage depends on directly or through another library. `FFMPEG-BUILDCONF.txt` is the binary's own record of which of them FFmpeg was configured with.
 
 Each script link names the upstream repository and the exact commit or tag that the build fetched (`SCRIPT_REPO` and `SCRIPT_COMMIT` at the top of the script), so the source of every library can be fetched from there.
 

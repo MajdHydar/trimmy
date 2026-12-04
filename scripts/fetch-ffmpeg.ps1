@@ -1,6 +1,8 @@
-# Downloads the pinned LGPL FFmpeg build, verifies it, and lays it out for tests and bundling:
-#   .ffmpeg/bin/ffmpeg.exe, ffprobe.exe                      (plain names, used by tests)
+# Downloads the pinned LGPL FFmpeg build (the "shared" variant: small ffmpeg.exe and ffprobe.exe
+# plus the FFmpeg DLLs they load), verifies it, and lays it out for tests and bundling:
+#   .ffmpeg/bin/ffmpeg.exe, ffprobe.exe, *.dll                (plain names, used by tests)
 #   src-tauri/binaries/ffmpeg-x86_64-pc-windows-msvc.exe     (Tauri sidecars)
+#   src-tauri/ffmpeg-dlls/*.dll                              (bundled beside trimmy.exe and the sidecars)
 #   src-tauri/LICENSES/FFMPEG-LICENSE.txt, -BUILDCONF.txt, -SOURCE.txt
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -62,12 +64,25 @@ foreach ($name in 'ffmpeg', 'ffprobe') {
   Copy-Item -LiteralPath (Join-Path $srcBin "$name.exe") -Destination (Join-Path $sidecars "$name-x86_64-pc-windows-msvc.exe") -Force
 }
 
+# The shared build's ffmpeg.exe and ffprobe.exe load these DLLs from their own folder.
+# tauri.conf.json bundles them into the app folder, beside trimmy.exe and the sidecars.
+# Only the DLLs: ffplay.exe is never shipped.
+$dlls = @(Get-ChildItem -LiteralPath $srcBin -Filter '*.dll' -File)
+foreach ($lib in 'avcodec', 'avdevice', 'avfilter', 'avformat', 'avutil', 'swresample', 'swscale') {
+  if (-not ($dlls | Where-Object { $_.Name -like "$lib-*.dll" })) { throw "$lib-*.dll not found in $($pin.asset)" }
+}
+$dllDir = Join-Path $root 'src-tauri\ffmpeg-dlls'
+if (Test-Path -LiteralPath $dllDir) { Remove-Item -LiteralPath $dllDir -Recurse -Force }
+New-Item -ItemType Directory -Force $dllDir | Out-Null
+$dlls | Copy-Item -Destination $dllDir
+
 $licenses = Join-Path $root 'src-tauri\LICENSES'
 New-Item -ItemType Directory -Force $licenses | Out-Null
 Copy-Item -LiteralPath $license -Destination (Join-Path $licenses 'FFMPEG-LICENSE.txt') -Force
 Invoke-Ffmpeg @('-hide_banner', '-buildconf') | Set-Content -Encoding utf8 -LiteralPath (Join-Path $licenses 'FFMPEG-BUILDCONF.txt')
 @(
-  'The bundled ffmpeg.exe and ffprobe.exe are FFmpeg, licensed under the LGPL-3.0 (see FFMPEG-LICENSE.txt).'
+  'The bundled ffmpeg.exe, ffprobe.exe and FFmpeg DLLs (avcodec, avformat, avutil and the others'
+  'beside them) are LGPL FFmpeg, licensed under the LGPL-3.0 (see FFMPEG-LICENSE.txt).'
   ''
   "FFmpeg commit:      $($pin.commit)"
   "FFmpeg source:      https://github.com/FFmpeg/FFmpeg/tree/$($pin.commit)"
@@ -80,4 +95,4 @@ Invoke-Ffmpeg @('-hide_banner', '-buildconf') | Set-Content -Encoding utf8 -Lite
 ) | Set-Content -Encoding utf8 -LiteralPath (Join-Path $licenses 'FFMPEG-SOURCE.txt')
 
 Remove-Item -LiteralPath $extract -Recurse -Force
-Write-Host "FFmpeg $($pin.tag) ready in $bin"
+Write-Host "FFmpeg $($pin.tag) ready in $bin ($($dlls.Count) DLLs copied to $dllDir)"

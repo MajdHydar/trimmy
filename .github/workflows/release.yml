@@ -50,20 +50,35 @@ jobs:
       - name: Build installer
         run: npx tauri build
 
+      # FFmpeg is the shared LGPL build: ffmpeg.exe and ffprobe.exe load the FFmpeg DLLs from their
+      # own folder. tauri-build copies the sidecars and the DLLs (bundle.resources) next to
+      # trimmy.exe in target/release, the same layout the NSIS installer writes to $INSTDIR.
+      - name: Check bundled FFmpeg and installer size
+        run: |
+          $release = 'src-tauri/target/release'
+          $dlls = @(Get-ChildItem src-tauri/ffmpeg-dlls -Filter *.dll -File)
+          if ($dlls.Count -eq 0) { throw 'No FFmpeg DLLs in src-tauri/ffmpeg-dlls' }
+          foreach ($file in @('trimmy.exe', 'ffmpeg.exe', 'ffprobe.exe') + $dlls.Name) {
+            if (-not (Test-Path -LiteralPath "$release/$file")) { throw "$file is not in $release" }
+          }
+          & "$release/ffmpeg.exe" -hide_banner -version
+          if ($LASTEXITCODE -ne 0) { throw "ffmpeg.exe -version exited $LASTEXITCODE" }
+          & "$release/ffprobe.exe" -version
+          if ($LASTEXITCODE -ne 0) { throw "ffprobe.exe -version exited $LASTEXITCODE" }
+          $installers = @(Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe)
+          if ($installers.Count -ne 1) { throw "Expected one NSIS installer, found $($installers.Count)" }
+          $size = $installers[0].Length
+          Write-Host "$($installers[0].Name) is $size bytes"
+          if ($size -ge 80000000) { throw "$($installers[0].Name) is $size bytes; it must be under 80,000,000" }
+
       - name: Assemble portable zip
         run: |
           $release = 'src-tauri/target/release'
           $stage = 'portable'
           New-Item -ItemType Directory -Force $stage | Out-Null
-          Copy-Item "$release/trimmy.exe" $stage
-          foreach ($name in 'ffmpeg', 'ffprobe') {
-            $beside = "$release/$name.exe"
-            if (Test-Path $beside) {
-              Copy-Item $beside $stage
-            } else {
-              Write-Host "$name.exe is not beside trimmy.exe; copying from src-tauri/binaries"
-              Copy-Item "src-tauri/binaries/$name-x86_64-pc-windows-msvc.exe" "$stage/$name.exe"
-            }
+          $dlls = @(Get-ChildItem src-tauri/ffmpeg-dlls -Filter *.dll -File)
+          foreach ($file in @('trimmy.exe', 'ffmpeg.exe', 'ffprobe.exe') + $dlls.Name) {
+            Copy-Item -LiteralPath "$release/$file" -Destination $stage
           }
           Copy-Item -Recurse src-tauri/LICENSES "$stage/LICENSES"
           Copy-Item LICENSE $stage
