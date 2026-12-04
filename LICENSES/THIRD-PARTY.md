@@ -19,11 +19,17 @@ Trimmy ships two programs it did not write, `ffmpeg.exe` and `ffprobe.exe` from 
 
 `FFMPEG-LICENSE.txt`, `FFMPEG-BUILDCONF.txt` and `FFMPEG-SOURCE.txt` are in the `LICENSES` folder of the installed app and the portable zip, and are attached to each release.
 
+## Copyright notices
+
+Many of the libraries below are under BSD, MIT, ISC, zlib or similar licences, which require copies of the binaries to carry the library's copyright notice and licence text. `THIRD-PARTY-NOTICES.txt` holds those notices and licence texts for FFmpeg (including the notices of FFmpeg's own source files that are under MIT, ISC, BSD, zlib or Boost licences rather than the LGPL, such as `libavutil/avsscanf.c`, `libavutil/uuid.c` and `libavfilter/ebur128.c`), every library built into the FFmpeg DLLs (including code those libraries bundle from other projects), the Rust crates built into `trimmy.exe` and into the FFmpeg DLLs (through rav1e and librsvg), the Microsoft WebView2 loader linked into `trimmy.exe`, and the JavaScript packages in Trimmy's user interface. It and a copy of this file are in the `LICENSES` folder of the installed app and the portable zip.
+
+This software is based in part on the work of the Independent JPEG Group. FFmpeg builds three DCT files taken from IJG's libjpeg (`libavcodec/jfdctfst.c`, `jfdctint_template.c` and `jrevdct.c`) into the avcodec DLL, and their licence asks for that statement when only executables are distributed. Their full notice is in `THIRD-PARTY-NOTICES.txt`.
+
 ## Libraries built into FFmpeg
 
-The `win64-lgpl-shared` build links the libraries below statically into the FFmpeg DLLs that ship beside `ffmpeg.exe` and `ffprobe.exe`. This list was read from the FFmpeg-Builds scripts at tag `autobuild-2026-11-30-12-45`: it contains every stage whose `ffbuild_enabled` check passes for target `win64`, variant `lgpl` (the checks match `lgpl-shared` the same way) and FFmpeg 9.1, and that the final stage depends on directly or through another library. `FFMPEG-BUILDCONF.txt` is the binary's own record of which of them FFmpeg was configured with.
+The `win64-lgpl-shared` build links the libraries below statically into the FFmpeg DLLs that ship beside `ffmpeg.exe` and `ffprobe.exe`. This list was read from the FFmpeg-Builds scripts at tag `autobuild-2026-11-30-12-45`: it contains every library stage that the final stage depends on, directly or through another library, for target `win64`, variant `lgpl` (`lgpl-shared` builds the same stages) and FFmpeg 9.1. It was checked against the `configure` line of the shipped build: every `--enable-` option that names a library has a row below, and `--enable-cuda-llvm` and `--enable-schannel` use the compiler and Windows itself, not a third-party library. `FFMPEG-BUILDCONF.txt` is the binary's own record of that configure line.
 
-Each script link names the upstream repository and the exact commit or tag that the build fetched (`SCRIPT_REPO` and `SCRIPT_COMMIT` at the top of the script), so the source of every library can be fetched from there.
+Each script link names the upstream repository and the exact commit or tag that the build fetched (`SCRIPT_REPO` and `SCRIPT_COMMIT` at the top of the script), so the source of every library can be fetched from there. Code that some libraries bundle from other projects (for example x86inc and libyuv in libaom and libvpx, yuv2rgb and HIDAPI in SDL2, cJSON and LZ4 in librist, wepoll in libzmq, PFFFT in libsoxr, glslang and SPIRV-Tools in shaderc) is listed with its notice under that library in `THIRD-PARTY-NOTICES.txt`. So are the per-file notices in FreeType, Fontconfig, pixman, cairo and libssh whose holders or wording differ from the library's main licence file.
 
 ### Enabled in FFmpeg
 
@@ -33,7 +39,7 @@ Each script link names the upstream repository and the exact commit or tag that 
 | aribb24 | [50-libaribb24.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/50-libaribb24.sh) | LGPL-3.0-or-later | |
 | Chromaprint | [50-chromaprint.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/50-chromaprint.sh) | MIT, with parts under LGPL-2.1 (LGPL-2.1 as a whole) | Built with its bundled KISS FFT (BSD-3-Clause). |
 | dav1d | [50-dav1d.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/50-dav1d.sh) | BSD-2-Clause | |
-| FreeType | [50-freetype.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/45-fonts/50-freetype.sh) | FreeType License (FTL) or GPL-2.0, at the distributor's choice | |
+| FreeType | [25-freetype.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/45-fonts/25-freetype.sh), [50-freetype.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/45-fonts/50-freetype.sh) | FreeType License (FTL) or GPL-2.0, at the distributor's choice; used under the FTL | Built twice from the same commit, first without and then with HarfBuzz. Includes the BDF and PCF drivers (MIT) and code taken from HarfBuzz (Old MIT). |
 | Fontconfig | [35-fontconfig.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/45-fonts/35-fontconfig.sh) | MIT-style (Fontconfig licence) | |
 | FriBidi | [25-fribidi.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/25-fribidi.sh) | LGPL-2.1-or-later | |
 | Game Music Emu | [50-gme.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/50-gme.sh) | LGPL-2.1-or-later | |
@@ -48,12 +54,12 @@ Each script link names the upstream repository and the exact commit or tag that 
 | libbluray | [50-libbluray.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/50-libbluray.sh) | LGPL-2.1-or-later | |
 | libcurl | [50-libcurl.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/50-libcurl/50-libcurl.sh) | curl licence (MIT-style) | |
 | libiconv | [20-libiconv.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/20-libiconv.sh) | LGPL-2.1-or-later | Includes parts of gnulib. |
-| libjxl | [50-libjxl.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/50-libjxl/50-libjxl.sh) | BSD-3-Clause | |
-| libopenmpt | [50-openmpt.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/50-openmpt.sh) | BSD-3-Clause | |
-| libplacebo | [50-libplacebo.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/50-libplacebo.sh) | LGPL-2.1-or-later | |
-| librist | [50-librist.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/50-librist/50-librist.sh) | BSD-2-Clause | |
+| libjxl | [50-libjxl.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/50-libjxl/50-libjxl.sh) | BSD-3-Clause | Built with its bundled Highway (Apache-2.0 or BSD-3-Clause). |
+| libopenmpt | [50-openmpt.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/50-openmpt.sh) | BSD-3-Clause | Built with its bundled minimp3 (CC0). |
+| libplacebo | [50-libplacebo.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/50-libplacebo.sh) | LGPL-2.1-or-later | Includes its bundled fast_float (MIT), glad (MIT) and json.h (public domain). |
+| librist | [50-librist.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/50-librist/50-librist.sh) | BSD-2-Clause | Built with its bundled cJSON (MIT) and LZ4 (BSD-2-Clause). |
 | librsvg | [99-librsvg.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/50-librsvg/99-librsvg.sh) | LGPL-2.1-or-later | Written in Rust; includes Rust crates under their own permissive licences (mostly MIT or Apache-2.0). |
-| libssh | [50-libssh.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/50-libssh.sh) | LGPL-2.1-or-later | |
+| libssh | [50-libssh.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/50-libssh.sh) | LGPL-2.1-or-later | Includes code from OpenBSD and OpenSSH under ISC, BSD-2-Clause and BSD-3-Clause licences. |
 | libtheora | [50-libtheora.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/50-libtheora.sh) | BSD-3-Clause | |
 | libva | [50-libva.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/50-vaapi/50-libva.sh) | MIT | |
 | libvorbis | [45-libvorbis.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/45-libvorbis.sh) | BSD-3-Clause | |
@@ -73,7 +79,7 @@ Each script link names the upstream repository and the exact commit or tag that 
 | OpenJPEG | [50-openjpeg.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/50-openjpeg.sh) | BSD-2-Clause | |
 | Opus | [50-libopus.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/50-libopus.sh) | BSD-3-Clause | |
 | rav1e | [50-rav1e.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/50-rav1e.sh) | BSD-2-Clause, plus the AOMedia patent licence | Written in Rust; includes Rust crates under their own permissive licences (mostly MIT or Apache-2.0). |
-| SDL2 | [50-sdl.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/50-sdl.sh) | Zlib | |
+| SDL2 | [50-sdl.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/50-sdl.sh) | Zlib | Built with its bundled yuv2rgb (BSD-3-Clause) and HIDAPI (used under its BSD-style licence). |
 | Snappy | [50-snappy.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/50-snappy.sh) | BSD-3-Clause | |
 | SoX Resampler (libsoxr) | [50-soxr.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/50-soxr.sh) | LGPL-2.1-or-later | |
 | SRT | [50-srt.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/50-srt.sh) | MPL-2.0 | |
@@ -82,7 +88,7 @@ Each script link names the upstream repository and the exact commit or tag that 
 | uavs3d | [50-uavs3d.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/50-uavs3d.sh) | BSD-3-Clause | |
 | VapourSynth headers | [50-vapoursynth.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/50-vapoursynth.sh) | LGPL-2.1-or-later | Headers only. FFmpeg loads VapourSynth at run time if it is installed. |
 | VMAF (libvmaf) | [45-vmaf.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/45-vmaf.sh) | BSD-2-Clause-Patent | |
-| Vulkan headers and loader shim | [45-vulkan-loader.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/47-vulkan/45-vulkan-loader.sh) | Apache-2.0 and MIT (Vulkan-Headers), MIT (Vulkan-Shim-Loader) | The system Vulkan loader is used at run time. |
+| Vulkan headers and loader shim | [40-vulkan-headers.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/47-vulkan/40-vulkan-headers.sh), [45-vulkan-loader.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/47-vulkan/45-vulkan-loader.sh) | Apache-2.0 or MIT (Vulkan-Headers), MIT (Vulkan-Shim-Loader) | The system Vulkan loader is used at run time. |
 | vvenc | [50-vvenc.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/50-vvenc.sh) | BSD-3-Clause-Clear | |
 | XZ Utils (liblzma) | [25-xz.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/25-xz.sh) | 0BSD | |
 | zimg | [50-zimg.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/50-zimg.sh) | WTFPL | |
@@ -98,7 +104,7 @@ Each script link names the upstream repository and the exact commit or tag that 
 | libffi | [45-libffi.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/45-libffi.sh) | MIT | GLib |
 | libogg | [25-libogg.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/25-libogg.sh) | BSD-3-Clause | libvorbis, libtheora, libopenmpt |
 | libpng | [25-libpng.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/25-libpng.sh) | libpng licence (PNG Reference Library License v2) | aribb24, cairo |
-| libpsl | [40-libpsl.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/50-libcurl/40-libpsl.sh) | MIT | libcurl |
+| libpsl | [40-libpsl.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/50-libcurl/40-libpsl.sh) | MIT; the Public Suffix List data built into it is MPL-2.0 | libcurl |
 | libsamplerate | [45-libsamplerate.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/45-libsamplerate.sh) | BSD-2-Clause | SDL2 |
 | libudfread | [45-libudfread.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/45-libudfread.sh) | LGPL-2.1-or-later | libbluray |
 | libunibreak | [45-libunibreak.sh](https://github.com/FFmpeg-Builds/FFmpeg-Builds/blob/autobuild-2026-11-30-12-45/scripts.d/45-libunibreak.sh) | Zlib | libass |

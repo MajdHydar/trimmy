@@ -215,3 +215,110 @@ describe('LICENSES/THIRD-PARTY.md', () => {
     }
   });
 });
+
+// tauri.conf.json bundles src-tauri/LICENSES/ into the installer, and build.yml copies it into the
+// portable zip, so the notices committed there ship with every copy of the app.
+describe('src-tauri/LICENSES (shipped in the installer and portable zip)', () => {
+  const notices = read('src-tauri/LICENSES/THIRD-PARTY-NOTICES.txt');
+  const part = (n: number) => notices.slice(notices.indexOf(`\nPart ${n}. `), notices.indexOf(`\nPart ${n + 1}. `));
+
+  it('holds the third-party notices and a current copy of THIRD-PARTY.md, neither ignored by git', () => {
+    expect(read('src-tauri/LICENSES/THIRD-PARTY.md')).toBe(read('LICENSES/THIRD-PARTY.md'));
+    expect(notices.length).toBeGreaterThan(100_000);
+    // The only src-tauri/LICENSES rule in .gitignore is the one for the files fetch-ffmpeg.ps1 writes.
+    expect(read('.gitignore').match(/^src-tauri\/LICENSES.*$/gm)).toEqual(['src-tauri/LICENSES/FFMPEG-*']);
+    expect(read('LICENSES/THIRD-PARTY.md')).toContain('`THIRD-PARTY-NOTICES.txt`');
+  });
+
+  it('names the pinned FFmpeg build', () => {
+    for (const v of [pin.commit, pin.tag, pin.asset]) expect(part(1)).toContain(v);
+    expect(new Set(notices.match(/autobuild-[0-9-]+/g))).toEqual(new Set([pin.tag]));
+  });
+
+  it('has an entry for every library THIRD-PARTY.md lists as built into FFmpeg', () => {
+    const md = read('LICENSES/THIRD-PARTY.md');
+    const included = md.slice(0, md.indexOf('### Not in this build'));
+    const scripts = [...included.matchAll(/\]\((https:\/\/github\.com\/[^)]+\/scripts\.d\/[^)]+)\)/g)].map((m) => m[1]);
+    expect(scripts.length).toBeGreaterThan(50);
+    for (const s of scripts) expect(part(2), s).toContain(s);
+  });
+
+  // The text of one Part 2 entry, from its name line to the next entry.
+  const entry = (name: string) => {
+    const p2 = part(2);
+    const at = p2.indexOf(`\n${'-'.repeat(78)}\n${name}\n`);
+    expect(at, name).toBeGreaterThan(0);
+    const end = p2.indexOf(`\n${'-'.repeat(78)}\n`, at + 1);
+    return p2.slice(at, end < 0 ? undefined : end);
+  };
+
+  it('states the Independent JPEG Group credit that FFmpeg\'s libjpeg-derived DCT code requires', () => {
+    // jfdctfst.c, jfdctint_template.c and jrevdct.c: "If only executable code is distributed, then the
+    // accompanying documentation must state that this software is based in part on the work of the IJG".
+    expect(part(1)).toContain('This software is based in part on the work of the Independent JPEG Group.');
+    expect(part(1)).toContain('copyright (C) 1994-1996, Thomas G. Lane');
+    expect(read('LICENSES/THIRD-PARTY.md')).toContain('based in part on the work of the Independent JPEG Group');
+  });
+
+  it("carries the notices of FFmpeg's own files that are under MIT, ISC or BSD licences", () => {
+    const p1 = part(1);
+    expect(p1).toContain('--- Files in FFmpeg under other permissive licences ---');
+    expect(p1).toContain('Rich Felker'); // libavutil/avsscanf.c (MIT, from musl)
+    expect(p1).toContain('Kokem'); // libavfilter/ebur128.c (MIT, from libebur128)
+    expect(p1).toContain('Theodore Ts'); // libavutil/uuid.c (BSD, binary copies must carry the notice)
+    expect(p1).toContain('Michael Niedermayer'); // libavcodec/faandct.c (ISC)
+    expect(p1).toContain('MIPS Technologies, Inc.'); // libavutil/fixed_dsp.c and others (BSD)
+    expect(p1).toContain('The WebRTC project authors'); // libavcodec/ilbcdec.c (BSD)
+    expect(p1).toContain('Sandflow Consulting LLC'); // libavformat/imf*.c (BSD)
+    expect(p1).toContain('Copyright (C) 2005-2024 x264 project'); // libavutil/x86/x86inc.asm (ISC)
+    expect(read('LICENSES/THIRD-PARTY.md')).toContain("FFmpeg's own source files that are under MIT, ISC, BSD");
+  });
+
+  it('carries the notices of code that libraries bundle from other projects', () => {
+    const sdl = entry('SDL2');
+    expect(sdl).toContain('Adrien Descamps');
+    expect(sdl).toContain('--- Bundled: HIDAPI (SDL src/hidapi), used under the BSD-style licence ---');
+    expect(sdl).toContain('Copyright (c) 2010, Alan Ott, Signal 11 Software');
+    expect(entry('librist')).toContain('Dave Gamble and cJSON contributors');
+    expect(entry('librist')).toContain('Copyright (C) 2011-2023, Yann Collet.');
+    expect(entry('libssh')).toContain('Niels Provos');
+    expect(entry('libssh')).toContain('Ted Unangst');
+    expect(entry('FreeType')).toContain('Computing Research Labs, New Mexico State University');
+    expect(entry('pixman')).toContain('Soren Sandmann Pedersen');
+    expect(entry('cairo')).toContain('M Joonas Pihlaja');
+  });
+
+  it('lists only Rust crates and npm packages that are in the lockfiles', () => {
+    const lock = read('src-tauri/Cargo.lock');
+    const crates = [...part(4).matchAll(/^([A-Za-z0-9_-]+) (\d+\.\d+\.\d+\S*)\n {4}Licence: /gm)];
+    expect(crates.length).toBeGreaterThan(200);
+    for (const [, name, version] of crates) {
+      expect(lock, `${name} ${version} is not in Cargo.lock; regenerate THIRD-PARTY-NOTICES.txt`)
+        .toContain(`name = "${name}"\nversion = "${version}"\n`);
+    }
+    for (const dep of ['tauri', 'tauri-plugin-shell', 'tauri-plugin-dialog', 'tauri-plugin-opener', 'serde', 'clipboard-win', 'windows']) {
+      expect(part(4)).toMatch(new RegExp(`^${dep} \\d`, 'm'));
+    }
+    const npmLock = json('package-lock.json');
+    const pkg = json('package.json');
+    for (const name of Object.keys(pkg.dependencies)) {
+      expect(part(5)).toContain(`${name} ${npmLock.packages[`node_modules/${name}`].version}\n`);
+    }
+  });
+
+  it('includes the full text of every shared licence it refers to', () => {
+    const shared = notices.slice(notices.indexOf('\nPart 6. '));
+    for (const [sec, start] of [
+      ['6.1', 'Apache License'], ['6.2', 'GNU LESSER GENERAL PUBLIC LICENSE'], ['6.3', 'GNU LIBRARY GENERAL PUBLIC LICENSE'],
+      ['6.4', 'GNU LESSER GENERAL PUBLIC LICENSE'], ['6.5', 'GNU GENERAL PUBLIC LICENSE'], ['6.6', 'Mozilla Public License'],
+      ['6.7', 'Boost Software License'],
+    ]) {
+      const at = shared.indexOf(`\n${sec}  `);
+      expect(at, sec).toBeGreaterThan(0);
+      expect(shared.slice(at, at + 400)).toContain(start);
+    }
+    for (const sec of new Set(notices.match(/is in section (\d\.\d)/g))) {
+      expect(shared).toContain(`\n${sec.slice(-3)}  `);
+    }
+  });
+});
