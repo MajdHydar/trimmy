@@ -61,6 +61,8 @@ export interface TrimDeps {
   cancelSave: () => void;
   /** Closes this clip and goes back to the empty screen (the X on the preview). */
   close: () => void;
+  /** The preview of `info` failed to load or play (a media 'error' event). */
+  previewFailed: (info: MediaInfo) => void;
 }
 
 /** Things the view shows that are not in the app state. */
@@ -101,6 +103,7 @@ export class TrimView {
   private readonly slots: Record<SaveMode, Slot>;
   private readonly error: HTMLElement;
   private shownThumbs: string[] | null = null;
+  private shownPreview: string;
   private pendingSeek: number | null = null;
   private playGen = 0;
   private savingMode: SaveMode | undefined;
@@ -110,6 +113,7 @@ export class TrimView {
     this.s = s;
     this.video = h('video', { preload: 'auto', disablepictureinpicture: '', playsinline: '' });
     this.video.src = deps.url(s.previewPath);
+    this.shownPreview = s.previewPath;
     this.closeBtn = h('button', { class: 'close', type: 'button', title: S.closeVideo, 'aria-label': S.closeVideo },
       icon(CLOSE));
     this.videoBox = h('div', { class: 'video' }, this.video, this.closeBtn);
@@ -183,6 +187,8 @@ export class TrimView {
     });
     v.addEventListener('play', () => this.playBtn.firstElementChild?.replaceWith(icon(PAUSE)));
     v.addEventListener('pause', () => this.playBtn.firstElementChild?.replaceWith(icon(PLAY)));
+    // main.ts decides whether this is worth a proxy, and ignores it once the clip is closed.
+    v.addEventListener('error', () => this.deps.previewFailed(this.s.info));
 
     this.closeBtn.addEventListener('click', () => {
       this.pause();
@@ -286,6 +292,15 @@ export class TrimView {
     this.s = s;
     const { info, start, end } = s;
     const dur = info.durationS;
+
+    if (s.previewPath !== this.shownPreview) {
+      // The proxy that replaces an original the webview could not play: show it at the handle last moved.
+      this.shownPreview = s.previewPath;
+      this.playGen++;
+      this.pendingSeek = null;
+      this.video.src = this.deps.url(s.previewPath);
+      this.seek(s.lastHandle === 'start' ? start : end);
+    }
 
     this.cutL.style.left = '0';
     this.cutL.style.width = pct(start, dur);

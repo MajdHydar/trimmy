@@ -38,6 +38,18 @@ describe('reduce', () => {
     expect(asTrim(reduce(t, { type: 'thumbsReady', thumbs: ['a.jpg', 'b.jpg'] })).thumbs).toEqual(['a.jpg', 'b.jpg']);
   });
 
+  it('previewReady swaps the preview and keeps the selection, during a save and on Saved too', () => {
+    const proxy = 'C:\\Temp\\trimmy\\ab12\\preview.mp4';
+    const t = trim({ start: 5, end: 20 });
+    expect(asTrim(reduce(t, { type: 'previewReady', previewPath: proxy }))).toEqual({ ...t, previewPath: proxy });
+    const saving = reduce(t, { type: 'saveStarted', mode: 'full' });
+    expect(asTrim(reduce(saving, { type: 'previewReady', previewPath: proxy }))).toMatchObject({ previewPath: proxy, saving: { mode: 'full' } });
+    const saved = reduce(saving, { type: 'saveDone', outPath: 'o.mp4', bytes: 1 });
+    const back = reduce(reduce(saved, { type: 'previewReady', previewPath: proxy }), { type: 'back' });
+    expect(asTrim(back)).toMatchObject({ previewPath: proxy, start: 5, end: 20 });
+    expect(reduce({ kind: 'empty' }, { type: 'previewReady', previewPath: proxy })).toEqual({ kind: 'empty' });
+  });
+
   it('setStart past the end clamps to end minus the minimum selection', () => {
     const s = asTrim(reduce(trim({ end: 41.65 }), { type: 'setStart', t: 50 }));
     expect(s.start).toBe(41.55);

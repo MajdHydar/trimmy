@@ -225,6 +225,35 @@ describe('runLossless cleanup never masks the real error (fake runner)', () => {
   });
 });
 
+describe('runLossless when the runner rejects (fake runner)', () => {
+  // ffprobe (the keyframe search) answers; ffmpeg rejects, as tauriRunner does on an 'error' event after killing it.
+  const rejecting = (onFfmpeg?: () => void) => ({ run: async (bin: string) => {
+    if (bin === 'ffprobe') return { code: 0, stdout: '0.000000\n', stderr: '' };
+    onFfmpeg?.();
+    throw new Error('stream did not contain valid UTF-8');
+  } });
+  const base = { info: info(), startS: 1, endS: 3, sound: true, outPath: 'o.mp4' };
+
+  it('deletes the partial output and throws failed', async () => {
+    const deleted: string[] = [];
+    await expect(runLossless(rejecting() as never, { ...base, deleteFile: async (f: string) => { deleted.push(f); } }))
+      .rejects.toMatchObject({ name: 'EngineError', code: 'failed', message: expect.stringContaining('valid UTF-8') });
+    expect(deleted).toEqual(['o.mp4']);
+  });
+  it('is cancelled when the save was cancelled meanwhile, and still deletes', async () => {
+    const ac = new AbortController();
+    const deleted: string[] = [];
+    await expect(runLossless(rejecting(() => ac.abort()) as never,
+      { ...base, signal: ac.signal, deleteFile: async (f: string) => { deleted.push(f); } }))
+      .rejects.toMatchObject({ name: 'EngineError', code: 'cancelled' });
+    expect(deleted).toEqual(['o.mp4']);
+  });
+  it('a throwing delete never masks the runner failure', async () => {
+    await expect(runLossless(rejecting() as never, { ...base, deleteFile: (): Promise<void> => { throw new Error('x'); } }))
+      .rejects.toMatchObject({ name: 'EngineError', code: 'failed' });
+  });
+});
+
 describe('findStartKeyframe failures', () => {
   const info = { path: 'x.mp4', video: { index: 0 } } as unknown as MediaInfo;
   it('throws EngineError when ffprobe exits non-zero', async () => {

@@ -13,7 +13,7 @@ Get the latest version from the [releases page](https://github.com/MajdHydar/tri
 - **Installer** (the `-setup.exe` file). Installs for your Windows account only, so it doesn't ask for administrator rights. It adds Trimmy to the "Open with" menu for `.mp4`, `.mkv` and `.mov` files.
 - **Portable** (`Trimmy-portable.zip`). Unzip it anywhere and run `trimmy.exe`. Nothing is installed, and Trimmy isn't added to the "Open with" menu.
 
-Trimmy runs on 64-bit Windows 10 and 11. Each release also includes a `SHA256SUMS.txt` file with a SHA-256 checksum for every download.
+Trimmy is built for 64-bit Windows 10 and 11. Each release also includes a `SHA256SUMS.txt` file with a SHA-256 checksum for every download.
 
 ### "Windows protected your PC"
 

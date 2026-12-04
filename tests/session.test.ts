@@ -41,4 +41,43 @@ describe('keyframePlan (clean-cut note search)', () => {
   it('stops a search for an abandoned start when the start returns to a known one', () => {
     expect(keyframePlan({ info: a, startS: 1 }, { info: a, startS: 1 }, { info: a, startS: 2 })).toBe('stop');
   });
+  it('does not retry a search that failed for this start (save progress, end handle, sound)', () => {
+    expect(keyframePlan({ info: a, startS: 1 }, null, null, { info: a, startS: 1 })).toBe('keep');
+    expect(keyframePlan({ info: a, startS: 1 }, { info: a, startS: 0 }, null, { info: a, startS: 1 })).toBe('keep');
+  });
+  it('searches again once the start or the clip changes after a failure', () => {
+    expect(keyframePlan({ info: a, startS: 2 }, null, null, { info: a, startS: 1 })).toBe('search');
+    expect(keyframePlan({ info: b, startS: 1 }, null, null, { info: a, startS: 1 })).toBe('search');
+  });
+  it('stops a search for an abandoned start when the start returns to one that failed', () => {
+    expect(keyframePlan({ info: a, startS: 1 }, null, { info: a, startS: 2 }, { info: a, startS: 1 })).toBe('stop');
+  });
+});
+
+describe('keyframe search over a run of dispatches (the loop main.ts runs)', () => {
+  // Mirrors watchKeyframe: on 'search' the failure is forgotten and a search starts; here every search fails.
+  function simulate(starts: number[]): number {
+    const info = { name: 'clip' };
+    let pending: { info: object; startS: number } | null = null;
+    let failed: { info: object; startS: number } | null = null;
+    let searches = 0;
+    for (const startS of starts) {
+      const want = { info, startS };
+      const plan = keyframePlan(want, null, pending, failed);
+      if (plan === 'keep') continue;
+      pending = null;
+      if (plan === 'stop') continue;
+      failed = null;
+      searches++;
+      // the search runs and fails before the next dispatch
+      failed = want;
+    }
+    return searches;
+  }
+  it('a start whose search keeps failing is searched once, however many dispatches follow', () => {
+    expect(simulate([3, 3, 3, 3, 3, 3])).toBe(1);
+  });
+  it('moving the start searches again, and coming back to a failed start retries it', () => {
+    expect(simulate([3, 3, 4, 4, 3, 3])).toBe(3);
+  });
 });

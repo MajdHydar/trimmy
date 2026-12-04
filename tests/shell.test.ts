@@ -71,7 +71,7 @@ describe('capabilities/default.json', () => {
 });
 
 describe('installer-hooks.nsh', () => {
-  const nsh = read('src-tauri/installer-hooks.nsh');
+  const nsh = read('src-tauri/installer-hooks.nsh').replace(/\r\n/g, '\n');
   const exts = ['.mp4', '.mkv', '.mov'];
 
   it('registers an Open with entry for each type on install', () => {
@@ -91,6 +91,23 @@ describe('installer-hooks.nsh', () => {
     for (const e of exts) {
       expect(un).toContain(`DeleteRegValue HKCU "Software\\Classes\\${e}\\OpenWithProgids" "Trimmy.Video"`);
     }
+  });
+
+  it('deletes the old FFmpeg DLLs before an upgrade copies the new ones, unless Trimmy is running', () => {
+    // NSIS_HOOK_PREINSTALL is the hook Tauri's installer.nsi inserts at the top of Section Install, before File.
+    const pre = nsh.slice(nsh.indexOf('!macro NSIS_HOOK_PREINSTALL'), nsh.indexOf('!macroend'));
+    expect(pre.startsWith('!macro NSIS_HOOK_PREINSTALL\n')).toBe(true);
+    const deletes = pre.split('\n').map((l) => l.trim()).filter((l) => l.startsWith('Delete'));
+    expect(deletes).toEqual(['Delete "$INSTDIR\\av*.dll"', 'Delete "$INSTDIR\\sw*.dll"', 'Delete "$INSTDIR\\postproc*.dll"']);
+    // A running trimmy.exe cannot be opened for writing: then the DLLs stay, so cancelling at the
+    // "Trimmy is running" prompt that follows the hook leaves a working install.
+    expect(pre).toContain('FileOpen $0 "$INSTDIR\\trimmy.exe" a');
+    expect(pre.indexOf('IfErrors trimmy_dlls_done')).toBeLessThan(pre.indexOf('Delete'));
+    expect(pre.indexOf('trimmy_dlls_done:')).toBeGreaterThan(pre.lastIndexOf('Delete'));
+    expect(pre).not.toMatch(/RMDir|Delete\s+(\/REBOOTOK\s+)?"\$INSTDIR\\\*/);
+    // Exactly the hooks Tauri's NSIS template knows, each once.
+    const hooks = [...nsh.matchAll(/^!macro (\w+)/gm)].map((m) => m[1]);
+    expect(hooks).toEqual(['NSIS_HOOK_PREINSTALL', 'NSIS_HOOK_POSTINSTALL', 'NSIS_HOOK_POSTUNINSTALL']);
   });
 
   it('never touches the default value of a file type', () => {

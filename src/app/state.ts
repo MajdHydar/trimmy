@@ -20,6 +20,8 @@ export type Action =
   | { type: 'open'; path: string }
   | { type: 'loaded'; info: MediaInfo; previewPath: string }
   | { type: 'thumbsReady'; thumbs: string[] }
+  /** The original would not play after all: the preview copy made in its place. */
+  | { type: 'previewReady'; previewPath: string }
   | { type: 'failed'; message: string }
   | { type: 'setStart'; t: number }
   | { type: 'setEnd'; t: number }
@@ -56,12 +58,14 @@ function reduceTrim(s: Trim, a: Action): Trim | AppState {
       case 'saveFailed': return { ...idle(s), error: a.message };
       case 'cancelSave': return idle(s);
       case 'thumbsReady': return { ...s, thumbs: a.thumbs };
+      case 'previewReady': return { ...s, previewPath: a.previewPath };
       case 'reset': return { kind: 'empty' };
       default: return s;
     }
   }
   switch (a.type) {
     case 'thumbsReady': return { ...s, thumbs: a.thumbs };
+    case 'previewReady': return { ...s, previewPath: a.previewPath };
     case 'setStart': return setStart(s, a.t);
     case 'setEnd': return setEnd(s, a.t);
     case 'nudge': return s.lastHandle === 'start' ? setStart(s, s.start + a.deltaS) : setEnd(s, s.end + a.deltaS);
@@ -97,6 +101,7 @@ export function reduce(state: AppState, action: Action): AppState {
         case 'open': return { kind: 'loading', path: action.path };
         case 'reset': return { kind: 'empty' };
         case 'thumbsReady': return { ...state, back: { ...state.back, thumbs: action.thumbs } };
+        case 'previewReady': return { ...state, back: { ...state.back, previewPath: action.previewPath } };
         default: return state;
       }
   }

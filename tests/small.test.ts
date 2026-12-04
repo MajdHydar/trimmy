@@ -186,8 +186,74 @@ describe('runSmall fit loop (fake runner)', () => {
     const counting: ProcessRunner = { run: async (b, a, o) => { calls.push(a); return bad.run(b, a, o); } };
     await expect(runSmall(counting, p)).rejects.toMatchObject({ code: 'disk-full' });
     expect(deleted.length).toBe(1);
-    // the GPU attempt failed first, then the software one
-    expect(calls.map((a) => a.includes('-hwaccel'))).toEqual([true, false]);
+    // A full disk fails the software pass just the same, so the GPU attempt is not repeated.
+    expect(calls.map((a) => a.includes('-hwaccel'))).toEqual([true]);
+  });
+  it('an output in use is reported after the GPU attempt, without a software re-run', async () => {
+    const { p, deleted } = fake([1]);
+    const calls: string[][] = [];
+    const inUse: ProcessRunner = { run: async (_b, a) => {
+      calls.push(a);
+      return { code: 1, stdout: '', stderr: 'o.mp4: The process cannot access the file because it is being used by another process.' };
+    } };
+    await expect(runSmall(inUse, p)).rejects.toMatchObject({ code: 'in-use' });
+    expect(calls).toHaveLength(1);
+    expect(deleted).toHaveLength(1);
+  });
+  it('the real CUDA failure for a codec NVDEC lacks still falls back to software', async () => {
+    // stderr of ffmpeg 8.1 with -hwaccel cuda on an FFV1 source (scale_cuda gets software frames)
+    const cudaStderr = [
+      '[vf#0:0 @ 0000013efc7380c0] Error reinitializing filters!',
+      '[vf#0:0 @ 0000013efc7380c0] Task finished with error code: -40 (Function not implemented)',
+      '[vost#0:0/h264_nvenc @ 0000013efc736a80] [enc:h264_nvenc @ 0000013efac58940] Could not open encoder before EOF',
+      'Conversion failed!',
+    ].join('\n');
+    const { p } = fake([18e6]);
+    const calls: boolean[] = [];
+    const runner: ProcessRunner = { run: async (_b, a) => {
+      calls.push(a.includes('-hwaccel'));
+      return a.includes('-hwaccel') ? { code: 1, stdout: '', stderr: cudaStderr } : { code: 0, stdout: '', stderr: '' };
+    } };
+    await expect(runSmall(runner, p)).resolves.toMatchObject({ bytes: 18e6 });
+    expect(calls).toEqual([true, false]);
+  });
+});
+
+describe('runSmall when the runner rejects (fake runner)', () => {
+  const base = { info: info(), startS: 0, endS: 30, sound: true, encoder: 'h264_nvenc' as H264Encoder, outPath: 'o.mp4',
+    getSize: async () => 1 };
+
+  it('deletes the partial output and throws failed, without a software re-run', async () => {
+    const deleted: string[] = [];
+    let runs = 0;
+    const runner: ProcessRunner = { run: async () => { runs++; throw new Error('stream did not contain valid UTF-8'); } };
+    await expect(runSmall(runner, { ...base, deleteFile: async (f: string) => { deleted.push(f); } }))
+      .rejects.toMatchObject({ name: 'EngineError', code: 'failed', message: expect.stringContaining('valid UTF-8') });
+    expect(runs).toBe(1);
+    expect(deleted).toEqual(['o.mp4']);
+  });
+  it('a rejection on the software re-run also deletes the output', async () => {
+    const deleted: string[] = [];
+    const runner: ProcessRunner = { run: async (_b, a) => {
+      if (a.includes('-hwaccel')) return { code: 1, stdout: '', stderr: 'Error reinitializing filters!' };
+      throw new Error('pipe broke');
+    } };
+    await expect(runSmall(runner, { ...base, deleteFile: async (f: string) => { deleted.push(f); } }))
+      .rejects.toMatchObject({ name: 'EngineError', code: 'failed' });
+    expect(deleted).toEqual(['o.mp4']);
+  });
+  it('a rejection after cancel is reported as cancelled, and still deletes', async () => {
+    const ac = new AbortController();
+    const deleted: string[] = [];
+    const runner: ProcessRunner = { run: async () => { ac.abort(); throw new Error('killed'); } };
+    await expect(runSmall(runner, { ...base, signal: ac.signal, deleteFile: async (f: string) => { deleted.push(f); } }))
+      .rejects.toMatchObject({ code: 'cancelled' });
+    expect(deleted).toEqual(['o.mp4']);
+  });
+  it('a throwing delete never masks the runner failure', async () => {
+    const runner: ProcessRunner = { run: async () => { throw new Error('boom'); } };
+    await expect(runSmall(runner, { ...base, deleteFile: (): Promise<void> => { throw new Error('delete boom'); } }))
+      .rejects.toMatchObject({ name: 'EngineError', code: 'failed' });
   });
 });
 

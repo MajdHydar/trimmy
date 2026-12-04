@@ -42,6 +42,16 @@ export function needsProxy(info: MediaInfo, canPlay: (mime: string) => boolean):
   return info.video.isHdr || !canPlay(previewMime(info));
 }
 
+/**
+ * Whether a playback error on the preview should make the proxy after all. canPlayType only judges the MIME string
+ * (webm codecs in a .mkv, an H.264 profile the decoder lacks), so the webview can still fail on the file itself.
+ * One shot: only while the original is what is shown, and only if no proxy was tried for this clip yet (one that
+ * failed once fails again; a proxy that will not play is not retried).
+ */
+export function proxyOnPlaybackError(info: MediaInfo, previewPath: string, proxyTried: boolean): boolean {
+  return !proxyTried && previewPath === info.path;
+}
+
 export function proxyArgs(
   info: MediaInfo, outBase: string, encoder: H264Encoder | null,
 ): { args: string[]; outPath: string } {

@@ -14,8 +14,8 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 # `tauri build` fails if a crate and its @tauri-apps npm package differ in minor version.
-# Until src-tauri/Cargo.lock is committed, pin each to the minor in package-lock.json,
-# and bump the crate and its npm package together.
+# Each is pinned to the minor in package-lock.json: bump the crate and its npm package
+# together, then commit the updated src-tauri/Cargo.lock (CI builds with --locked).
 tauri = { version = "~2.13", features = ["protocol-asset"] }
 tauri-plugin-shell = "~2.6"
 tauri-plugin-dialog = "~2.9"
