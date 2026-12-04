@@ -19,6 +19,7 @@
         "minWidth": 720,
         "minHeight": 560,
         "center": true,
+        "visible": false,
         "transparent": true,
         "windowEffects": { "effects": ["mica"] }
       }
@@ -39,7 +40,7 @@
       "icons/icon.ico"
     ],
     "externalBin": ["binaries/ffmpeg", "binaries/ffprobe"],
-    "resources": { "LICENSES/": "LICENSES/", "ffmpeg-dlls/*.dll": "" },
+    "resources": { "LICENSES/": "LICENSES/", "../LICENSE": "LICENSE", "ffmpeg-dlls/*.dll": "" },
     "windows": {
       "nsis": {
         "installMode": "currentUser",

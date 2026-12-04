@@ -128,6 +128,10 @@ Three states in one window. They match the mockup.
 - Windows 11 native. It follows system light/dark mode and **the user's
   Windows accent colour**, uses Segoe UI Variable, a Mica window
   background, and native-style window buttons.
+- The window stays hidden until its first screen is drawn with the accent
+  colour and Mica, so no white or empty frame shows at start. If that
+  takes longer than 1.5 s, the window is shown anyway (changed after build
+  verification, 2026-12-04).
 - No emoji. Icons are simple line glyphs (play, check).
 - The mockup is the reference for layout, spacing and copy.
 
@@ -188,6 +192,13 @@ Decided parts:
   extension, unusual MKV), ffmpeg makes a fast low-resolution H.264 preview
   copy in a temp folder, with "Preparing preview…" shown. Exports always
   use the original file.
+- **Temp files** (changed after build verification, 2026-12-04): the
+  preview copy and thumbnails live in `%TEMP%\Trimmy\<id>`, one folder per
+  source file. Closing a clip deletes its files. A few seconds after
+  start-up, Trimmy also deletes the folders a Trimmy closed or killed with
+  a clip open left behind, but never one that another running Trimmy is
+  using (each running Trimmy keeps a lock file open in its folders). On
+  exit it deletes its own folders.
 - **Engine**: `ffmpeg.exe` and `ffprobe.exe` shipped beside the app and run
   as separate processes (Tauri sidecar). Pin one FFmpeg 9.x build.
 - **FFmpeg build**: an LGPL Windows build (BtbN), the shared variant: small
@@ -196,7 +207,9 @@ Decided parts:
   each exe and pushes the installer past ~80 MB. It includes NVENC, AMF,
   QSV and Media Foundation encoders, and no libx264 is needed.
 - **License**: MIT for Trimmy. Each release ships FFmpeg's licence, its
-  build configuration, and the matching FFmpeg source archive.
+  build configuration, and the matching FFmpeg source archive. The
+  installer and the portable zip both put Trimmy's `LICENSE` beside
+  `trimmy.exe` (changed after build verification, 2026-12-04).
 - **Platform**: Windows 10 and 11, x64 only.
 - **Builds**: a GitHub Actions Windows runner builds the installer and
   portable zip on every push, so no build tools are needed on the owner's

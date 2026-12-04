@@ -18,6 +18,18 @@ export const fileSize = (path: string) => invoke<number>('file_size', { path });
 export const deleteFile = (path: string) => invoke<void>('delete_file', { path });
 export const dirWritable = (dir: string) => invoke<boolean>('dir_writable', { dir });
 export const tempDir = (sub?: string) => invoke<string>('temp_dir', { sub: sub ?? null });
+/**
+ * `%TEMP%\Trimmy\<id>` for a clip's cache, created if missing and held by this Trimmy until it exits, so another
+ * Trimmy's start-up sweep of stale caches leaves it alone (src-tauri/src/cache.rs).
+ */
+export const claimCache = (id: string) => invoke<string>('claim_cache', { id });
+
+/** Shows the main window, which starts hidden (tauri.conf.json), and gives it focus. */
+export async function showWindow(): Promise<void> {
+  const w = getCurrentWindow();
+  await w.show();
+  await w.setFocus().catch(() => {});
+}
 
 /** Calls `cb` with the first dropped path. Resolves to an unlisten function. */
 export function onFileDrop(cb: (path: string) => void): Promise<() => void> {
