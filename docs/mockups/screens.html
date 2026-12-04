@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trimmy — screen mockups</title>
+<style>
+  /* Windows 11 dark-theme neutrals; the accent follows the user's Windows accent colour
+     (this mockup shows the Windows default). */
+  :root {
+    --base: #202020;       /* window background (Mica dark) */
+    --layer: #2C2C2C;      /* buttons, raised surfaces */
+    --stroke: #3D3D3D;     /* hairlines */
+    --text: #FFFFFF;
+    --text-2: #C8C8C8;
+    --text-3: #9A9A9A;
+    --accent: #60CDFF;     /* Windows default accent, dark-theme variant */
+    --on-accent: #000000;
+    --ok: #6CCB5F;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 28px 16px 64px;
+    background: #161616; color: var(--text);
+    font: 14px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+  }
+  .page { max-width: 880px; margin: 0 auto; }
+  .intro h1 { font: 600 24px/1.25 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; margin: 0 0 6px; }
+  .intro p { color: var(--text-2); margin: 0 0 32px; max-width: 62ch; }
+  .state { margin-bottom: 44px; }
+  .state h2 { font: 600 16px/1.3 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; margin: 0 0 4px; }
+  .state > p { color: var(--text-3); margin: 0 0 12px; max-width: 64ch; }
+
+  /* window chrome */
+  .win { background: var(--base); border: 1px solid var(--stroke); border-radius: 8px; overflow: hidden; box-shadow: 0 16px 40px rgba(0,0,0,.45); }
+  .bar { display: flex; align-items: center; gap: 12px; padding: 0 0 0 14px; height: 38px; font-size: 12px; color: var(--text-2); }
+  .bar .app { display: inline-flex; align-items: center; gap: 8px; color: var(--text); }
+  .bar .file { color: var(--text-3); flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .bar .spacer { flex: 1; }
+  .caps { display: flex; height: 100%; }
+  .caps span { width: 46px; display: grid; place-items: center; }
+  .caps svg { width: 10px; height: 10px; stroke: var(--text-2); stroke-width: 1; fill: none; }
+  .logo { width: 16px; height: 16px; }
+  .body { padding: 8px 20px 20px; }
+
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border-radius: 4px; border: 1px solid var(--stroke); background: var(--layer); color: var(--text); font: 400 14px/1 inherit; font-family: inherit; padding: 8px 14px; min-height: 32px; cursor: pointer; }
+  .btn svg { width: 14px; height: 14px; fill: currentColor; }
+  .btn:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+  .btn.accent { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+
+  /* 1. empty */
+  .drop {
+    border: 1px dashed #5A5A5A; border-radius: 8px; min-height: 340px;
+    display: grid; place-content: center; text-align: center; gap: 12px; padding: 24px;
+  }
+  .drop .big { font: 600 clamp(24px, 5vw, 34px)/1.15 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; }
+  .drop .sub { color: var(--text-3); }
+
+  /* 2. trim */
+  .video {
+    position: relative; aspect-ratio: 43 / 18; border-radius: 4px; overflow: hidden; background: #000;
+  }
+  .video .frame { position: absolute; inset: 0;
+    background:
+      radial-gradient(120% 90% at 70% 40%, #4E6A7C 0%, transparent 55%),
+      radial-gradient(80% 70% at 20% 80%, #6B5544 0%, transparent 60%),
+      linear-gradient(180deg, #39434F, #15191E);
+    filter: saturate(.8);
+  }
+
+  .trim { margin: 16px 0 8px; position: relative; height: 60px; }
+  .strip { position: absolute; inset: 8px 0; border-radius: 4px; overflow: hidden; display: flex; }
+  .strip i { flex: 1; border-right: 1px solid #111; background: linear-gradient(160deg, #4B5966, #2A3036 60%, #54483D); }
+  .strip i:nth-child(3n) { background: linear-gradient(160deg, #46524A, #262B2E 60%, #4A5663); }
+  .strip i:nth-child(4n) { background: linear-gradient(160deg, #5C4E42, #2B3035 55%, #485B6A); }
+  .cutaway { position: absolute; top: 8px; bottom: 8px; background: rgba(20,20,20,.82); }
+  .keep { position: absolute; top: 4px; bottom: 4px; border-top: 3px solid var(--accent); border-bottom: 3px solid var(--accent); }
+  .handle { position: absolute; top: 4px; bottom: 4px; width: 14px; background: var(--accent); display: grid; place-items: center; }
+  .handle.l { border-radius: 4px 0 0 4px; }
+  .handle.r { border-radius: 0 4px 4px 0; }
+  .handle::after { content: ""; width: 2px; height: 18px; background: var(--on-accent); opacity: .5; border-radius: 1px; }
+  .playhead { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--text); border-radius: 1px; }
+
+  .times { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; font-size: 13px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+  .times strong { color: var(--text); font-weight: 600; }
+  .row { display: flex; gap: 8px; align-items: center; margin: 14px 0 20px; flex-wrap: wrap; }
+  .toggle { display: inline-flex; align-items: center; gap: 10px; margin-left: 8px; color: var(--text-2); }
+  .sw { width: 40px; height: 20px; border-radius: 10px; background: var(--accent); position: relative; }
+  .sw::after { content: ""; position: absolute; top: 4px; right: 4px; width: 12px; height: 12px; border-radius: 50%; background: var(--on-accent); }
+
+  .saves { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .save { text-align: left; display: block; padding: 14px 16px; border-radius: 6px; line-height: 1.35; }
+  .save .t { display: block; font: 600 16px/1.25 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; margin-bottom: 3px; }
+  .save .s { display: block; font-size: 13px; }
+  .save.accent .s { color: #0E2E3D; }
+  .save:not(.accent) .s { color: var(--text-3); }
+  .hint { margin-top: 10px; font-size: 13px; color: var(--text-3); }
+
+  /* 3. saved */
+  .done { min-height: 300px; display: grid; place-content: center; text-align: center; gap: 8px; padding: 16px; }
+  .done svg.check { width: 44px; height: 44px; margin: 0 auto 4px; stroke: var(--ok); stroke-width: 2; fill: none; }
+  .done .big { font: 600 26px/1.2 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; }
+  .done .file { color: var(--text-3); font-size: 13px; word-break: break-word; }
+  .done .row { justify-content: center; margin-bottom: 2px; }
+
+  .notes { border-top: 1px solid var(--stroke); padding-top: 18px; color: var(--text-2); max-width: 66ch; }
+  .notes li { margin-bottom: 6px; }
+
+  @media (max-width: 600px) {
+    .body { padding: 8px 12px 14px; }
+    .saves { grid-template-columns: 1fr; }
+    .drop { min-height: 260px; }
+    .bar .file { display: none; }
+  }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="caps-min" viewBox="0 0 10 10"><path d="M0 5h10"/></symbol>
+  <symbol id="caps-max" viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9" rx="1"/></symbol>
+  <symbol id="caps-close" viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10"/></symbol>
+  <symbol id="logo" viewBox="0 0 16 16"><rect x="1" y="3" width="14" height="10" rx="2" fill="none" stroke="#60CDFF" stroke-width="1.4"/><rect x="5" y="3" width="6" height="10" fill="#60CDFF"/></symbol>
+</svg>
+<div class="page">
+  <div class="intro">
+    <h1>Trimmy, three screens</h1>
+    <p>This is the whole app. You drop a clip, drag the two handles, and press one of two save buttons. There are no menus, no timeline, and no settings page. It follows Windows light or dark mode and your Windows accent colour. This mockup shows dark mode with the default blue.</p>
+  </div>
+
+  <section class="state">
+    <h2>1. When you open it</h2>
+    <p>The whole window is the drop zone. Right-clicking a video in Explorer and choosing Open with, then Trimmy, skips this screen.</p>
+    <div class="win">
+      <div class="bar">
+        <span class="app"><svg class="logo"><use href="#logo"/></svg>Trimmy</span><span class="spacer"></span>
+        <span class="caps"><span><svg><use href="#caps-min"/></svg></span><span><svg><use href="#caps-max"/></svg></span><span><svg><use href="#caps-close"/></svg></span></span>
+      </div>
+      <div class="body">
+        <div class="drop">
+          <div class="big">Drop a video here</div>
+          <div><button class="btn accent">Choose a file</button></div>
+          <div class="sub">MP4, MKV or MOV, any size. Your video never leaves this PC.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="state">
+    <h2>2. Pick the part you want</h2>
+    <p>Drag the handles. The darkened parts get cut off. Space plays only the part you're keeping. Both buttons show how big the file will be before you press them.</p>
+    <div class="win">
+      <div class="bar">
+        <span class="app"><svg class="logo"><use href="#logo"/></svg>Trimmy</span>
+        <span class="file">Apex Legends 2026.09.22 - 17.12.08.02.DVR.mp4</span>
+        <span class="caps"><span><svg><use href="#caps-min"/></svg></span><span><svg><use href="#caps-max"/></svg></span><span><svg><use href="#caps-close"/></svg></span></span>
+      </div>
+      <div class="body">
+        <div class="video"><div class="frame"></div></div>
+
+        <div class="trim" aria-label="Trim bar">
+          <div class="strip"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          <div class="cutaway" style="left:0; width:13.6%"></div>
+          <div class="cutaway" style="left:46.2%; right:0"></div>
+          <div class="keep" style="left:13.6%; width:32.6%"></div>
+          <div class="handle l" style="left:calc(13.6% - 14px)"></div>
+          <div class="handle r" style="left:46.2%"></div>
+          <div class="playhead" style="left:20.8%"></div>
+        </div>
+        <div class="times">
+          <span>Start <strong>0:12.25</strong></span>
+          <span>Keeping <strong>29.4 s</strong> of 1:30</span>
+          <span>End <strong>0:41.65</strong></span>
+        </div>
+
+        <div class="row">
+          <button class="btn"><svg viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z"/></svg>Play selection</button>
+          <span class="toggle"><span class="sw" aria-hidden="true"></span>Sound</span>
+        </div>
+
+        <div class="saves">
+          <button class="btn save accent">
+            <span class="t">Save in full quality</span>
+            <span class="s">About 385 MB, identical to the original. Takes about 2 seconds.</span>
+          </button>
+          <button class="btn save">
+            <span class="t">Save smaller file</span>
+            <span class="s">Under 20 MB at 1080p, 60 fps. Easy to send in any chat. Takes about 15 seconds.</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="state">
+    <h2>3. Saved</h2>
+    <p>The clip is saved next to the original with “trimmed” added to its name. Copy file lets you paste it straight into a Discord or WhatsApp chat with Ctrl+V.</p>
+    <div class="win">
+      <div class="bar">
+        <span class="app"><svg class="logo"><use href="#logo"/></svg>Trimmy</span><span class="spacer"></span>
+        <span class="caps"><span><svg><use href="#caps-min"/></svg></span><span><svg><use href="#caps-max"/></svg></span><span><svg><use href="#caps-close"/></svg></span></span>
+      </div>
+      <div class="body">
+        <div class="done">
+          <svg class="check" viewBox="0 0 44 44"><circle cx="22" cy="22" r="20"/><path d="M13 22.5l6 6 12-13"/></svg>
+          <div class="big">Saved</div>
+          <div class="file">Apex Legends 2026.09.22 (trimmed).mp4, 18.6 MB</div>
+          <div class="row">
+            <button class="btn accent">Copy file</button>
+            <button class="btn">Show in folder</button>
+            <button class="btn">Trim another</button>
+          </div>
+          <div class="hint">To send full quality on WhatsApp, attach it as a Document. Otherwise WhatsApp shrinks it.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+</body>
+</html>
