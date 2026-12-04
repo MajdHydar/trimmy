@@ -370,6 +370,8 @@ async function askSavePath(suggested: string): Promise<string | null> {
 
 /** Starts a save and remembers it, so closing the window can cancel it and wait for its clean-up. */
 function startSave(mode: SaveMode): void {
+  // A second start while saving must not replace saveRun, or closing the window would wait on the wrong save.
+  if (state.kind !== 'trim' || state.saving || saveRun) return;
   const run = save(mode);
   saveRun = run;
   void run.finally(() => { if (saveRun === run) saveRun = null; });
