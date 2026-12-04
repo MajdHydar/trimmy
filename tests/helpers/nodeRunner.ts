@@ -3,8 +3,10 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { ProcessRunner, RunOptions, RunResult } from '../../src/engine/types';
 
-function binPath(bin: 'ffmpeg' | 'ffprobe'): string {
-  const dir = process.env.TRIMMY_FFMPEG_DIR ?? path.resolve('.ffmpeg', 'bin');
+/** Folder of ffmpeg/ffprobe: TRIMMY_FFMPEG_DIR when it is set to something non-blank, else the CI build in .ffmpeg/bin. */
+export function binPath(bin: 'ffmpeg' | 'ffprobe'): string {
+  const env = process.env.TRIMMY_FFMPEG_DIR?.trim();
+  const dir = env ? env : path.resolve('.ffmpeg', 'bin');
   return path.join(dir, bin + '.exe');
 }
 

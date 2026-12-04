@@ -28,3 +28,28 @@ describe('formatSize', () => {
     expect(formatSize(2_400_000_000)).toBe('2.24 GB');
   });
 });
+
+describe('formatSize boundaries (unit chosen after rounding)', () => {
+  const MiB = 1024 ** 2;
+  it('just under 100 MiB that rounds to 100.0 shows whole MB', () => {
+    expect(formatSize(104_815_000)).toBe('100 MB'); // 99.96 MiB
+    expect(formatSize(Math.round(99.94 * MiB))).toBe('99.9 MB');
+    expect(formatSize(100 * MiB)).toBe('100 MB');
+  });
+  it('just under 1 GiB that rounds to 1024 MB shows GB', () => {
+    expect(formatSize(1024 ** 3 - 1)).toBe('1.00 GB');
+    expect(formatSize(1.0737e9)).toBe('1.00 GB');
+    expect(formatSize(Math.round(1023.4 * MiB))).toBe('1023 MB');
+    expect(formatSize(1024 ** 3)).toBe('1.00 GB');
+  });
+});
+
+describe('formatClock bad input', () => {
+  it('clamps negative, NaN and infinite input to zero', () => {
+    expect(formatClock(-1.5, true)).toBe('0:00.00');
+    expect(formatClock(-0.001, false)).toBe('0:00');
+    expect(formatClock(Number.NaN, true)).toBe('0:00.00');
+    expect(formatClock(Number.NaN, false)).toBe('0:00');
+    expect(formatClock(Number.POSITIVE_INFINITY, false)).toBe('0:00');
+  });
+});
