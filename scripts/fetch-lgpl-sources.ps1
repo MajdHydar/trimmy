@@ -219,6 +219,10 @@ function Save-GitHubArchive([string]$gh, [string]$sha, [string]$file) {
 function Export-GitCommit([string[]]$urls, [string]$sha, [string]$prefix, [switch]$Submodules, $parts) {
   $repoDir = Join-Path $work ('git-' + [guid]::NewGuid().ToString('N').Substring(0, 12))
   Invoke-Tool 'git' @('init', '--quiet', '--bare', $repoDir) | Out-Null
+  # Git for Windows sets core.autocrlf=true system-wide, and git archive then writes every text file
+  # with CRLF endings. Turn that off for this repository so the archive holds the commit's own bytes.
+  Invoke-Tool 'git' @('-C', $repoDir, 'config', 'core.autocrlf', 'false') | Out-Null
+  Invoke-Tool 'git' @('-C', $repoDir, 'config', 'core.eol', 'lf') | Out-Null
   $from = $null
   foreach ($url in $urls) {
     if (Test-Tool 'git' @('-C', $repoDir, 'fetch', '--quiet', '--depth', '1', $url, $sha)) { $from = $url; break }

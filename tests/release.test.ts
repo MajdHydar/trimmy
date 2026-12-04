@@ -321,6 +321,18 @@ describe('scripts/lgpl-sources.json and fetch-lgpl-sources.ps1', () => {
     expect(ps1).toContain("$manifestName = 'THIRD-PARTY-SOURCES.txt'");
     expect(ps1).toMatch(/^ {2}\[switch\]\$DryRun$/m);
     expect(ps1).toContain('function Test-Archive');
+    // Git for Windows defaults to core.autocrlf=true, under which git archive writes CRLF text files.
+    // Every repository the script archives turns it off right after git init, before any archive.
+    const init = ps1.indexOf("Invoke-Tool 'git' @('init', '--quiet', '--bare', $repoDir)");
+    const autocrlf = ps1.indexOf("Invoke-Tool 'git' @('-C', $repoDir, 'config', 'core.autocrlf', 'false')");
+    const eol = ps1.indexOf("Invoke-Tool 'git' @('-C', $repoDir, 'config', 'core.eol', 'lf')");
+    const archive = ps1.indexOf("'archive', '--format=tar'");
+    expect(init).toBeGreaterThan(0);
+    expect(autocrlf).toBeGreaterThan(init);
+    expect(eol).toBeGreaterThan(init);
+    expect(archive).toBeGreaterThan(Math.max(autocrlf, eol));
+    expect(ps1.split("'init', '--quiet', '--bare'").length).toBe(2);
+    expect(ps1.split("'archive', '--format=tar'").length).toBe(2);
     // No commit hashes written into the script: they come from the build scripts and the pin.
     expect(ps1).not.toMatch(/\b[0-9a-f]{40}\b/);
     expect(read('scripts/lgpl-sources.json')).not.toMatch(/\b[0-9a-f]{40}\b/);
