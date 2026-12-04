@@ -1,4 +1,3 @@
-import { join } from 'node:path';
 import type { H264Encoder } from './encoders';
 import { toneMapFilter } from './hdr';
 import { EngineError, type MediaInfo, type ProcessRunner } from './types';
@@ -55,11 +54,17 @@ export function thumbnailArgs(path: string, atS: number, outPath: string, videoI
   ];
 }
 
+// No node:path here: this module also runs in the webview.
+function joinPath(dir: string, name: string): string {
+  const sep = dir.includes('\\') ? '\\' : '/';
+  return dir.replace(/[\\/]+$/, '') + sep + name;
+}
+
 export async function makeThumbnails(
   runner: ProcessRunner, info: MediaInfo, dir: string, count = 12, concurrency = 4,
 ): Promise<string[]> {
   const times = thumbnailTimes(info.durationS, count);
-  const paths = times.map((_, i) => join(dir, `thumb-${String(i).padStart(2, '0')}.jpg`));
+  const paths = times.map((_, i) => joinPath(dir, `thumb-${String(i).padStart(2, '0')}.jpg`));
   let next = 0;
   const worker = async () => {
     while (next < count) {

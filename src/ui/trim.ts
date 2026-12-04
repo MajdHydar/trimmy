@@ -1,0 +1,358 @@
+import type { Action, SaveMode, Trim } from '../app/state';
+import { timeAt } from '../app/trimbar';
+import type { H264Encoder } from '../engine/encoders';
+import { formatClock, formatSeconds, formatSize } from '../engine/format';
+import { estimateLosslessBytes, estimateLosslessSeconds } from '../engine/lossless';
+import { estimateSmallSeconds, planSmall } from '../engine/sizing';
+import type { MediaInfo } from '../engine/types';
+import { fill, S } from '../strings';
+import { h, icon, withStrong } from './dom';
+
+export const THUMB_COUNT = 12;
+const HANDLE_W = 14; // px, matches .handle in styles.css
+
+// ---- button lines (pure) ----
+
+export function fullLine(info: MediaInfo, startS: number, endS: number): string {
+  const bytes = estimateLosslessBytes(info, startS, endS);
+  return fill(S.saveFullSub, { size: formatSize(bytes), secs: estimateLosslessSeconds(bytes) });
+}
+
+/** The clean-cut note, only when the keyframe is more than 0.5 s before the handle. */
+export function earlierLine(handleS: number, keyframeS: number | null): string | null {
+  if (keyframeS === null) return null;
+  const gap = handleS - keyframeS;
+  return gap > 0.5 ? fill(S.startsEarlier, { d: gap.toFixed(1) }) : null;
+}
+
+/** The small button's line and whether it can be pressed. `encoder` is undefined while detection runs. */
+export function smallLine(
+  info: MediaInfo, startS: number, endS: number, sound: boolean, encoder: H264Encoder | null | undefined,
+): { enabled: boolean; text: string } {
+  if (encoder === undefined) return { enabled: false, text: '' };
+  if (encoder === null) return { enabled: false, text: S.noSmall };
+  const durationS = endS - startS;
+  const r = planSmall(info, durationS, sound && info.audio.length > 0);
+  if (!r.ok) return { enabled: false, text: fill(S.tooLong, { 'm:ss': formatClock(r.maxDurationS, false) }) };
+  return {
+    enabled: true,
+    text: fill(S.saveSmallSub, {
+      res: r.plan.height, fps: Math.round(r.plan.fps), secs: estimateSmallSeconds(durationS, encoder),
+    }),
+  };
+}
+
+// ---- view ----
+
+const PLAY = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>';
+const PAUSE = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5h3v11H4zM9 2.5h3v11H9z"/></svg>';
+
+export interface TrimDeps {
+  url: (path: string) => string;
+  dispatch: (a: Action) => void;
+  save: (mode: SaveMode) => void;
+  cancelSave: () => void;
+}
+
+/** Things the view shows that are not in the app state. */
+export interface TrimExtras {
+  encoder: H264Encoder | null | undefined;
+  /** Keyframe a full-quality save of the current start would begin at, once known. */
+  keyframeS: number | null;
+}
+
+interface Slot {
+  wrap: HTMLElement; button: HTMLButtonElement; sub: HTMLElement; note: HTMLElement;
+  progress: HTMLElement; meter: HTMLElement; fill: HTMLElement; cancel: HTMLButtonElement;
+}
+
+const pct = (t: number, d: number) => `${(d > 0 ? (t / d) * 100 : 0).toFixed(4)}%`;
+
+export class TrimView {
+  readonly el: HTMLElement;
+  private s: Trim;
+  private readonly video: HTMLVideoElement;
+  private readonly videoBox: HTMLElement;
+  private readonly bar: HTMLElement;
+  private readonly strip: HTMLElement;
+  private readonly cutL: HTMLElement;
+  private readonly cutR: HTMLElement;
+  private readonly keep: HTMLElement;
+  private readonly hStart: HTMLElement;
+  private readonly hEnd: HTMLElement;
+  private readonly playhead: HTMLElement;
+  private readonly times: HTMLElement;
+  private readonly tStart: HTMLElement;
+  private readonly tKeep: HTMLElement;
+  private readonly tEnd: HTMLElement;
+  private readonly row: HTMLElement;
+  private readonly playBtn: HTMLButtonElement;
+  private readonly soundBtn: HTMLButtonElement;
+  private readonly slots: Record<SaveMode, Slot>;
+  private readonly error: HTMLElement;
+  private shownThumbs: string[] | null = null;
+  private pendingSeek: number | null = null;
+  private playGen = 0;
+  private savingMode: SaveMode | undefined;
+
+  constructor(s: Trim, private readonly deps: TrimDeps) {
+    this.s = s;
+    this.video = h('video', { preload: 'auto', disablepictureinpicture: '', playsinline: '' });
+    this.video.src = deps.url(s.previewPath);
+    this.videoBox = h('div', { class: 'video' }, this.video);
+
+    this.strip = h('div', { class: 'strip' });
+    this.cutL = h('div', { class: 'cutaway' });
+    this.cutR = h('div', { class: 'cutaway' });
+    this.keep = h('div', { class: 'keep' });
+    this.hStart = h('div', { class: 'handle l', role: 'slider', tabindex: '0', 'aria-label': S.start });
+    this.hEnd = h('div', { class: 'handle r', role: 'slider', tabindex: '0', 'aria-label': S.end });
+    this.playhead = h('div', { class: 'playhead' });
+    this.bar = h('div', { class: 'trim', 'aria-label': S.trimBar },
+      this.strip, this.cutL, this.cutR, this.keep, this.hStart, this.hEnd, this.playhead);
+
+    this.tStart = h('span');
+    this.tKeep = h('span');
+    this.tEnd = h('span');
+    this.times = h('div', { class: 'times' }, this.tStart, this.tKeep, this.tEnd);
+
+    this.playBtn = h('button', { class: 'btn', type: 'button' }, icon(PLAY), S.playSelection);
+    this.soundBtn = h('button', { class: 'toggle', type: 'button', role: 'switch' },
+      h('span', { class: 'sw', 'aria-hidden': 'true' }), S.sound);
+    this.row = h('div', { class: 'row' }, this.playBtn, this.soundBtn);
+
+    this.slots = { full: this.slot('full', S.saveFull, true), small: this.slot('small', S.saveSmall, false) };
+    this.error = h('div', { class: 'error', role: 'alert' });
+
+    this.el = h('div', { class: 'view trim-view' },
+      this.videoBox, this.bar, this.times, this.row,
+      h('div', { class: 'saves' }, this.slots.full.wrap, this.slots.small.wrap),
+      this.error);
+
+    this.wire();
+  }
+
+  private slot(mode: SaveMode, title: string, accent: boolean): Slot {
+    const sub = h('span', { class: 's' });
+    const note = h('span', { class: 's note' });
+    const button = h('button', { class: `btn save${accent ? ' accent' : ''}`, type: 'button' },
+      h('span', { class: 't' }, title), sub, note);
+    button.addEventListener('click', () => this.deps.save(mode));
+    const fillEl = h('i');
+    const meter = h('div', {
+      class: 'meter', role: 'progressbar', 'aria-label': title, 'aria-valuemin': '0', 'aria-valuemax': '100',
+    }, fillEl);
+    const cancel = h('button', { class: 'link', type: 'button' }, S.cancel);
+    cancel.addEventListener('click', () => this.deps.cancelSave());
+    const progress = h('div', { class: `save progress${accent ? ' accent' : ''}` },
+      h('span', { class: 'head' }, h('span', { class: 't' }, title), cancel), meter);
+    progress.hidden = true;
+    const wrap = h('div', { class: 'slot' }, button, progress);
+    return { wrap, button, sub, note, progress, meter, fill: fillEl, cancel };
+  }
+
+  get info(): Trim['info'] {
+    return this.s.info;
+  }
+
+  private wire(): void {
+    const v = this.video;
+    v.addEventListener('click', () => this.togglePlay());
+    v.addEventListener('seeked', () => {
+      if (this.pendingSeek === null) return;
+      const t = this.pendingSeek;
+      this.pendingSeek = null;
+      v.currentTime = t;
+    });
+    v.addEventListener('timeupdate', () => {
+      if (!v.paused && v.currentTime >= this.s.end) this.stopAtEnd();
+      else if (v.paused) this.drawPlayhead(this.pendingSeek ?? v.currentTime);
+    });
+    v.addEventListener('play', () => this.playBtn.firstElementChild?.replaceWith(icon(PAUSE)));
+    v.addEventListener('pause', () => this.playBtn.firstElementChild?.replaceWith(icon(PLAY)));
+
+    this.playBtn.addEventListener('click', () => this.togglePlay());
+    this.soundBtn.addEventListener('click', () => this.deps.dispatch({ type: 'toggleSound' }));
+
+    this.bar.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      const r = this.bar.getBoundingClientRect();
+      v.pause();
+      this.seek(timeAt(e.clientX - r.left, r.width, this.s.info.durationS));
+    });
+    this.dragHandle(this.hStart, 'start');
+    this.dragHandle(this.hEnd, 'end');
+  }
+
+  private dragHandle(el: HTMLElement, which: 'start' | 'end'): void {
+    const value = () => (which === 'start' ? this.s.start : this.s.end);
+    // Focusing a handle makes it the one the arrow keys move.
+    el.addEventListener('focus', () => {
+      this.deps.dispatch(which === 'start' ? { type: 'setStart', t: this.s.start } : { type: 'setEnd', t: this.s.end });
+    });
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      el.setPointerCapture(e.pointerId);
+      el.focus({ preventScroll: true });
+      this.video.pause();
+      const r = this.bar.getBoundingClientRect();
+      const dur = this.s.info.durationS;
+      // Keep the grab point under the pointer instead of jumping the edge to it.
+      const offset = e.clientX - (r.left + (dur > 0 ? (value() / dur) * r.width : 0));
+      this.seek(value());
+      const move = (ev: PointerEvent) => {
+        const t = timeAt(ev.clientX - offset - r.left, r.width, dur);
+        this.deps.dispatch(which === 'start' ? { type: 'setStart', t } : { type: 'setEnd', t });
+        this.seek(value());
+      };
+      const up = () => {
+        el.removeEventListener('pointermove', move);
+        el.removeEventListener('pointerup', up);
+        el.removeEventListener('pointercancel', up);
+      };
+      el.addEventListener('pointermove', move);
+      el.addEventListener('pointerup', up);
+      el.addEventListener('pointercancel', up);
+    });
+  }
+
+  /** Moves the preview to `t`, coalescing seeks that arrive while one is still running. */
+  seek(t: number): void {
+    this.drawPlayhead(t);
+    if (this.video.seeking) this.pendingSeek = t;
+    else this.video.currentTime = t;
+  }
+
+  /** Plays only [start, end), or pauses if playing. */
+  togglePlay(): void {
+    const v = this.video;
+    if (!v.paused) {
+      v.pause();
+      return;
+    }
+    const { start, end } = this.s;
+    this.pendingSeek = null;
+    if (v.currentTime < start || v.currentTime >= end - 0.001) v.currentTime = start;
+    const gen = ++this.playGen;
+    void v.play().then(() => {
+      const tick: VideoFrameRequestCallback = (_now, meta) => {
+        if (gen !== this.playGen || v.paused) return;
+        if (meta.mediaTime >= this.s.end) {
+          this.stopAtEnd();
+          return;
+        }
+        this.drawPlayhead(meta.mediaTime);
+        v.requestVideoFrameCallback(tick);
+      };
+      v.requestVideoFrameCallback(tick);
+    }).catch(() => {});
+  }
+
+  private stopAtEnd(): void {
+    this.playGen++;
+    this.video.pause();
+    this.video.currentTime = this.s.end;
+    this.drawPlayhead(this.s.end);
+  }
+
+  pause(): void {
+    this.video.pause();
+  }
+
+  private drawPlayhead(t: number): void {
+    this.playhead.style.left = pct(t, this.s.info.durationS);
+  }
+
+  update(s: Trim, x: TrimExtras): void {
+    this.s = s;
+    const { info, start, end } = s;
+    const dur = info.durationS;
+
+    this.cutL.style.left = '0';
+    this.cutL.style.width = pct(start, dur);
+    this.cutR.style.left = pct(end, dur);
+    this.cutR.style.right = '0';
+    this.keep.style.left = pct(start, dur);
+    this.keep.style.width = pct(end - start, dur);
+    this.hStart.style.left = `calc(${pct(start, dur)} - ${HANDLE_W}px)`;
+    this.hEnd.style.left = pct(end, dur);
+    this.setSlider(this.hStart, start, 0, dur);
+    this.setSlider(this.hEnd, end, 0, dur);
+
+    this.tStart.replaceChildren(`${S.start} `, h('strong', {}, formatClock(start, true)));
+    this.tKeep.replaceChildren(withStrong(S.keeping, 'len', formatSeconds(end - start), { total: formatClock(dur, false) }));
+    this.tEnd.replaceChildren(`${S.end} `, h('strong', {}, formatClock(end, true)));
+
+    if (s.thumbs !== this.shownThumbs) {
+      this.shownThumbs = s.thumbs;
+      this.strip.classList.toggle('plain', s.thumbs.length === 0);
+      this.strip.replaceChildren(...s.thumbs.slice(0, THUMB_COUNT).map((p) =>
+        h('img', { src: this.deps.url(p), alt: '', draggable: 'false', decoding: 'async' })));
+    }
+
+    this.soundBtn.setAttribute('aria-checked', String(s.sound));
+    this.video.muted = !s.sound;
+
+    const full = this.slots.full;
+    full.sub.textContent = fullLine(info, start, end);
+    const note = earlierLine(start, x.keyframeS);
+    full.note.textContent = note ?? '';
+    full.note.hidden = note === null;
+
+    const small = this.slots.small;
+    const sl = smallLine(info, start, end, s.sound, x.encoder);
+    small.sub.textContent = sl.text || ' ';
+    small.button.disabled = !sl.enabled;
+    small.note.hidden = true;
+
+    this.error.textContent = s.error ?? '';
+    this.error.hidden = !s.error;
+
+    this.showSaving(s.saving);
+  }
+
+  private setSlider(el: HTMLElement, t: number, min: number, max: number): void {
+    el.setAttribute('aria-valuemin', String(min));
+    el.setAttribute('aria-valuemax', max.toFixed(3));
+    el.setAttribute('aria-valuenow', t.toFixed(3));
+    el.setAttribute('aria-valuetext', formatClock(t, true));
+  }
+
+  private showSaving(saving: Trim['saving']): void {
+    const mode = saving?.mode;
+    const started = mode !== undefined && this.savingMode === undefined;
+    const ended = mode === undefined && this.savingMode !== undefined;
+    const endedMode = this.savingMode;
+    this.savingMode = mode;
+
+    for (const m of ['full', 'small'] as const) {
+      const sl = this.slots[m];
+      const active = m === mode;
+      sl.button.hidden = active;
+      sl.progress.hidden = !active;
+      sl.wrap.inert = mode !== undefined && !active;
+      if (active && saving) {
+        const p = Math.round(Math.min(1, Math.max(0, saving.progress)) * 100);
+        sl.fill.style.width = `${p}%`;
+        sl.meter.setAttribute('aria-valuenow', String(p));
+      }
+    }
+    for (const el of [this.videoBox, this.bar, this.times, this.row]) el.inert = mode !== undefined;
+
+    if (started && mode) {
+      this.video.pause();
+      this.slots[mode].cancel.focus({ preventScroll: true });
+    }
+    if (ended && endedMode) this.slots[endedMode].button.focus({ preventScroll: true });
+  }
+
+  destroy(): void {
+    this.playGen++;
+    this.video.pause();
+    this.video.removeAttribute('src');
+    this.video.load();
+    this.el.remove();
+  }
+}

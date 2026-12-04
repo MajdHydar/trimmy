@@ -1,0 +1,114 @@
+import type { MediaInfo } from '../engine/types';
+import { clampEnd, clampStart } from './trimbar';
+
+export type SaveMode = 'full' | 'small';
+
+export type Trim = {
+  kind: 'trim'; info: MediaInfo; previewPath: string; thumbs: string[]; start: number; end: number;
+  sound: boolean; lastHandle: 'start' | 'end'; error?: string;
+  saving?: { mode: SaveMode; progress: number };
+};
+
+export type AppState =
+  | { kind: 'empty'; error?: string }
+  | { kind: 'loading'; path: string }
+  | Trim
+  | { kind: 'saved'; outPath: string; bytes: number; back: Trim };
+
+export type Action =
+  | { type: 'open'; path: string }
+  | { type: 'loaded'; info: MediaInfo; previewPath: string }
+  | { type: 'thumbsReady'; thumbs: string[] }
+  | { type: 'failed'; message: string }
+  | { type: 'setStart'; t: number }
+  | { type: 'setEnd'; t: number }
+  | { type: 'nudge'; deltaS: number }
+  | { type: 'toggleSound' }
+  | { type: 'saveStarted'; mode: SaveMode }
+  | { type: 'saveProgress'; f: number }
+  | { type: 'saveDone'; outPath: string; bytes: number }
+  | { type: 'saveFailed'; message: string }
+  | { type: 'cancelSave' }
+  | { type: 'back' }
+  | { type: 'reset' };
+
+/** The trim state with no save running and no error showing. */
+function idle(s: Trim): Trim {
+  const { saving: _saving, error: _error, ...rest } = s;
+  return rest;
+}
+
+function setStart(s: Trim, t: number): Trim {
+  return { ...s, start: clampStart(t, s.end), lastHandle: 'start' };
+}
+
+function setEnd(s: Trim, t: number): Trim {
+  return { ...s, end: clampEnd(t, s.start, s.info.durationS), lastHandle: 'end' };
+}
+
+function reduceTrim(s: Trim, a: Action): Trim | AppState {
+  // While a save runs only its own progress and outcome change the state.
+  if (s.saving) {
+    switch (a.type) {
+      case 'saveProgress': return { ...s, saving: { ...s.saving, progress: a.f } };
+      case 'saveDone': return { kind: 'saved', outPath: a.outPath, bytes: a.bytes, back: idle(s) };
+      case 'saveFailed': return { ...idle(s), error: a.message };
+      case 'cancelSave': return idle(s);
+      case 'thumbsReady': return { ...s, thumbs: a.thumbs };
+      case 'reset': return { kind: 'empty' };
+      default: return s;
+    }
+  }
+  switch (a.type) {
+    case 'thumbsReady': return { ...s, thumbs: a.thumbs };
+    case 'setStart': return setStart(s, a.t);
+    case 'setEnd': return setEnd(s, a.t);
+    case 'nudge': return s.lastHandle === 'start' ? setStart(s, s.start + a.deltaS) : setEnd(s, s.end + a.deltaS);
+    case 'toggleSound': return { ...s, sound: !s.sound };
+    case 'saveStarted': return { ...idle(s), saving: { mode: a.mode, progress: 0 } };
+    case 'open': return { kind: 'loading', path: a.path };
+    case 'reset': return { kind: 'empty' };
+    default: return s;
+  }
+}
+
+export function reduce(state: AppState, action: Action): AppState {
+  switch (state.kind) {
+    case 'empty':
+      return action.type === 'open' ? { kind: 'loading', path: action.path } : state;
+    case 'loading':
+      switch (action.type) {
+        case 'loaded':
+          return {
+            kind: 'trim', info: action.info, previewPath: action.previewPath, thumbs: [],
+            start: 0, end: action.info.durationS, sound: true, lastHandle: 'start',
+          };
+        case 'failed': return { kind: 'empty', error: action.message };
+        case 'open': return { kind: 'loading', path: action.path };
+        case 'reset': return { kind: 'empty' };
+        default: return state;
+      }
+    case 'trim':
+      return reduceTrim(state, action);
+    case 'saved':
+      switch (action.type) {
+        case 'back': return state.back;
+        case 'reset': return { kind: 'empty' };
+        case 'thumbsReady': return { ...state, back: { ...state.back, thumbs: action.thumbs } };
+        default: return state;
+      }
+  }
+}
+
+/** 32-bit FNV-1a of the UTF-8 bytes of `text`, as 8 hex digits. */
+export function fnv1a(text: string): string {
+  let h = 0x811c9dc5;
+  for (const b of new TextEncoder().encode(text)) {
+    h ^= b;
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, '0');
+}
+
+/** Folder name under the temp dir for one source file's preview and thumbnails. */
+export const cacheId = (path: string, sizeBytes: number) => fnv1a(`${path}|${sizeBytes}`);

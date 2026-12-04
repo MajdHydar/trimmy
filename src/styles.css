@@ -1,0 +1,136 @@
+/* Ported from docs/mockups/screens.html. The mockup's window chrome is dropped: the native title bar is used.
+   --accent is set at startup from the Windows accent colour (dark: AccentLight2, light: AccentDark1). */
+:root,
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --base: #202020;
+  --layer: #2C2C2C;
+  --stroke: #3D3D3D;
+  --dash: #5A5A5A;
+  --text: #FFFFFF;
+  --text-2: #C8C8C8;
+  --text-3: #9A9A9A;
+  --accent: #60CDFF;
+  --on-accent: #000000;
+  --ok: #6CCB5F;
+  --cutaway: rgba(20, 20, 20, 0.82);
+}
+:root[data-theme='light'] {
+  color-scheme: light;
+  --base: #F3F3F3;
+  --layer: #FBFBFB;
+  --stroke: #D9D9D9;
+  --dash: #A0A0A0;
+  --text: #1A1A1A;
+  --text-2: #4D4D4D;
+  --text-3: #666666;
+  --accent: #005FB8;
+  --on-accent: #FFFFFF;
+  --ok: #0F7B0F;
+  --cutaway: rgba(20, 20, 20, 0.6);
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  overflow: hidden;
+  background: var(--base);
+  color: var(--text);
+  font: 14px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+}
+/* Windows 11: Mica shows through the transparent window. Elsewhere the opaque --base stays. */
+html.mica body { background: transparent; }
+
+#app { height: 100%; display: flex; flex-direction: column; padding: 8px 20px 20px; }
+.view { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+[hidden] { display: none !important; }
+
+/* buttons */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  border-radius: 4px; border: 1px solid var(--stroke); background: var(--layer); color: var(--text);
+  font: 400 14px/1 inherit; font-family: inherit; padding: 8px 14px; min-height: 32px; cursor: pointer;
+}
+.btn svg { width: 14px; height: 14px; fill: currentColor; }
+.btn.accent { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.btn:disabled { cursor: default; opacity: 0.5; }
+.link {
+  border: 0; background: none; padding: 2px 4px; margin: -2px -4px; border-radius: 4px;
+  color: var(--text); font: inherit; font-size: 13px; text-decoration: underline; cursor: pointer;
+}
+.btn:focus-visible, .link:focus-visible, .toggle:focus-visible, .handle:focus-visible {
+  outline: 2px solid var(--text); outline-offset: 2px;
+}
+
+/* 1. empty */
+.drop {
+  flex: 1 1 auto; border: 1px dashed var(--dash); border-radius: 8px; min-height: 260px;
+  display: grid; place-content: center; text-align: center; gap: 12px; padding: 24px;
+}
+.drop .big { font: 600 clamp(24px, 5vw, 34px)/1.15 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; }
+.drop .sub { color: var(--text-3); }
+.error { color: var(--text); font-size: 13px; }
+
+/* 2. trim */
+.video { position: relative; flex: 1 1 0; min-height: 140px; border-radius: 4px; overflow: hidden; background: #000; }
+.video video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; cursor: pointer; }
+
+.trim { margin: 16px 0 8px; position: relative; height: 60px; flex: none; cursor: pointer; touch-action: none; }
+.strip { position: absolute; inset: 8px 0; border-radius: 4px; overflow: hidden; display: flex; background: var(--stroke); }
+.strip img { flex: 1 1 0; min-width: 0; height: 100%; object-fit: cover; border-right: 1px solid #111; pointer-events: none; }
+.strip img:last-child { border-right: 0; }
+.cutaway { position: absolute; top: 8px; bottom: 8px; background: var(--cutaway); }
+.keep { position: absolute; top: 4px; bottom: 4px; border-top: 3px solid var(--accent); border-bottom: 3px solid var(--accent); pointer-events: none; }
+.handle { position: absolute; top: 4px; bottom: 4px; width: 14px; background: var(--accent); display: grid; place-items: center; cursor: ew-resize; touch-action: none; }
+.handle.l { border-radius: 4px 0 0 4px; }
+.handle.r { border-radius: 0 4px 4px 0; }
+.handle::after { content: ""; width: 2px; height: 18px; background: var(--on-accent); opacity: .5; border-radius: 1px; }
+.playhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #FFFFFF; border-radius: 1px; box-shadow: 0 0 0 1px rgba(0, 0, 0, .35); pointer-events: none; }
+
+.times { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; font-size: 13px; color: var(--text-3); font-variant-numeric: tabular-nums; flex: none; }
+.times strong { color: var(--text); font-weight: 600; }
+.row { display: flex; gap: 8px; align-items: center; margin: 14px 0 20px; flex-wrap: wrap; flex: none; }
+.toggle {
+  display: inline-flex; align-items: center; gap: 10px; margin-left: 8px; padding: 4px; border: 0; border-radius: 4px;
+  background: none; color: var(--text-2); font: inherit; cursor: pointer;
+}
+.sw { width: 40px; height: 20px; border-radius: 10px; border: 1px solid var(--text-2); position: relative; transition: background-color .12s, border-color .12s; }
+.sw::after { content: ""; position: absolute; top: 4px; left: 4px; width: 10px; height: 10px; border-radius: 50%; background: var(--text-2); transition: left .12s, background-color .12s; }
+.toggle[aria-checked='true'] .sw { background: var(--accent); border-color: var(--accent); }
+.toggle[aria-checked='true'] .sw::after { left: 23px; top: 3px; width: 12px; height: 12px; background: var(--on-accent); }
+
+.saves { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; flex: none; }
+.slot { display: grid; }
+.save { text-align: left; display: block; padding: 14px 16px; border-radius: 6px; line-height: 1.35; width: 100%; }
+.save .t { display: block; font: 600 16px/1.25 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; margin-bottom: 3px; }
+.save .s { display: block; font-size: 13px; }
+.save.accent .s { color: color-mix(in srgb, var(--on-accent) 78%, var(--accent)); }
+.save:not(.accent) .s { color: var(--text-3); }
+.save .note { margin-top: 3px; }
+
+.save.progress { border: 1px solid var(--stroke); background: var(--layer); display: flex; flex-direction: column; justify-content: center; gap: 10px; }
+.save.progress .head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.save.progress .t { margin: 0; }
+.meter { height: 4px; border-radius: 2px; background: var(--stroke); overflow: hidden; }
+.meter i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 2px; transition: width .2s linear; }
+.saves + .error { margin-top: 10px; }
+
+/* 3. saved */
+.done { flex: 1 1 auto; display: grid; place-content: center; text-align: center; gap: 8px; padding: 16px; }
+.done svg.check { width: 44px; height: 44px; margin: 0 auto 4px; stroke: var(--ok); stroke-width: 2; fill: none; }
+.done .big { font: 600 26px/1.2 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; }
+.done .file { color: var(--text-3); font-size: 13px; word-break: break-word; user-select: text; -webkit-user-select: text; }
+.done .row { justify-content: center; margin-bottom: 2px; }
+.hint { margin-top: 10px; font-size: 13px; color: var(--text-3); }
+
+@media (max-width: 600px) {
+  #app { padding: 8px 12px 14px; }
+  .saves { grid-template-columns: 1fr; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}

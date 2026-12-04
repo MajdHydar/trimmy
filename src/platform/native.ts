@@ -4,6 +4,7 @@ import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
+import { S } from '../strings';
 
 /** `#RRGGBB` Windows accent colours for each theme. */
 export interface AccentColors { dark: string; light: string }
@@ -26,12 +27,11 @@ export function onFileDrop(cb: (path: string) => void): Promise<() => void> {
   });
 }
 
-// TODO(Task 8): move the 'Videos' filter label into src/strings.ts when it is created.
 export function pickVideo(): Promise<string | null> {
   return open({
     multiple: false,
     directory: false,
-    filters: [{ name: 'Videos', extensions: ['mp4', 'mkv', 'mov', 'm4v', 'webm'] }],
+    filters: [{ name: S.videosFilter, extensions: ['mp4', 'mkv', 'mov', 'm4v', 'webm'] }],
   });
 }
 
