@@ -223,6 +223,22 @@ describe('makeThumbnails cancel (closing the clip)', () => {
     expect(seen).toEqual([ac.signal]);
     expect(fs.log.filter((l) => l.startsWith('rm'))).toHaveLength(4);
   });
+  it('deletes nothing once a reopened clip owns the folder (its thumbnails have the same names)', async () => {
+    const fs = { ...fakeFs(), inUse: () => true };
+    const ac = new AbortController();
+    const r = fakeRunner(async () => { ac.abort(); return { code: -1, stdout: '', stderr: '' }; });
+    await expect(makeThumbnails(r, info('h264'), 'dir', fs, 4, 1, ac.signal))
+      .rejects.toMatchObject({ name: 'EngineError', code: 'cancelled' });
+    expect(fs.log.filter((l) => l.startsWith('rm'))).toEqual([]);
+  });
+  it('asks right before each delete and stops as soon as the folder is reopened', async () => {
+    let reopened = false;
+    const base = fakeFs(async () => { if (base.log.filter((l) => l.startsWith('rm')).length === 2) reopened = true; });
+    const fs = { ...base, inUse: () => reopened };
+    await expect(makeThumbnails(fakeRunner(() => ok(1)), info('h264'), 'dir', fs, 4, 1)).rejects.toBeTruthy();
+    expect(base.log.filter((l) => l.startsWith('rm'))).toEqual(
+      [0, 1].map((i) => `rm ${joinPath('dir', `thumb-0${i}.jpg`)}`));
+  });
 });
 
 describe('previewFiles', () => {

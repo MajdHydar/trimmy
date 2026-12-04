@@ -3,6 +3,7 @@ import {
   cacheId, canClose, dropOpens, reduce, type Action, type AppState, type SaveMode, type Trim,
 } from './app/state';
 import { cachedEncoder } from './app/encoderCache';
+import { keyframePlan, ownedByAnother, type KeyframeTarget } from './app/session';
 import { DEFAULT_ACCENTS, loadAccents, loadMica } from './app/theme';
 import type { H264Encoder } from './engine/encoders';
 import { findStartKeyframe } from './engine/keyframes';
@@ -32,6 +33,7 @@ let trimView: TrimView | null = null;
 let keyframe: { info: Trim['info']; startS: number; keyframeS: number } | null = null;
 let keyframeTimer: number | undefined;
 let keyframeAbort: AbortController | null = null; // the running keyframe ffprobe, killed when superseded or closed
+let keyframePending: KeyframeTarget<Trim['info']> | null = null; // what the scheduled or running search is for
 
 // ---------- theme ----------
 
@@ -154,8 +156,13 @@ function render(): void {
 function watchKeyframe(): void {
   if (state.kind !== 'trim') return;
   const { info, start } = state;
-  if (keyframe?.info === info && keyframe.startS === start) return;
+  const want = { info, startS: start };
+  // Only a new start (or clip) restarts the search; other changes (end handle, sound, progress) leave it running.
+  const plan = keyframePlan(want, keyframe, keyframePending);
+  if (plan === 'keep') return;
   stopKeyframe();
+  if (plan === 'stop') return;
+  keyframePending = want;
   keyframeTimer = window.setTimeout(() => {
     const ac = new AbortController();
     keyframeAbort = ac;
@@ -163,7 +170,10 @@ function watchKeyframe(): void {
       keyframe = { info, startS: start, keyframeS };
       if (state.kind === 'trim' && state.info === info && state.start === start) render();
     }).catch(() => {}).finally(() => {
-      if (keyframeAbort === ac) keyframeAbort = null;
+      if (keyframeAbort === ac) {
+        keyframeAbort = null;
+        keyframePending = null;
+      }
     });
   }, 150);
 }
@@ -172,6 +182,7 @@ function stopKeyframe(): void {
   window.clearTimeout(keyframeTimer);
   keyframeAbort?.abort();
   keyframeAbort = null;
+  keyframePending = null;
 }
 
 // ---------- opening a file ----------
@@ -193,6 +204,9 @@ const TIDY_WAIT_MS = 3000;
 /** Per cache folder: settles once every ended session's runs in it have stopped and its files are tidied. */
 const tidying = new Map<string, Promise<unknown>>();
 
+/** The one test every delete `s` makes in folder `key` goes through: has another open clip taken the folder? */
+const folderTaken = (s: Session, key: string) => () => ownedByAnother(session, s, key);
+
 function endSession(): void {
   stopKeyframe();
   const s = session;
@@ -200,11 +214,12 @@ function endSession(): void {
   if (!s) return;
   s.abort.abort();
   const { key, dir } = s;
+  // key and dir are set together, so a session without them never claimed a folder and has nothing to tidy.
   if (!key || !dir) return;
   // Each session tidies on its own, so one stuck process never keeps another session's files around. There is no
   // time limit: if the same file is reopened meanwhile, the open clip owns the folder again and nothing is deleted.
   // Best effort: a file the webview still holds stays until the next run overwrites it.
-  const tidy = Promise.allSettled(s.tasks).then(() => tidyPreviewFiles(dir, deleteFile, () => session?.key === key));
+  const tidy = Promise.allSettled(s.tasks).then(() => tidyPreviewFiles(dir, deleteFile, folderTaken(s, key)));
   const all = Promise.allSettled([tidying.get(key), tidy]);
   tidying.set(key, all);
   void all.then(() => { if (tidying.get(key) === all) tidying.delete(key); });
@@ -224,16 +239,19 @@ async function openFile(path: string): Promise<void> {
     const info = await probe(tauriRunner, path);
     if (!live()) return;
     const cacheSub = cacheId(path, info.sizeBytes);
-    // Claim the folder before anything is written to it: from here on an earlier session's cleanup deletes nothing.
+    // temp_dir only creates the folder; no file is written to it before the claim below.
+    const dir = await tempDir(cacheSub);
+    if (!live()) return;
+    // Claim the folder (key and dir together, so whoever ends this session can always tidy it) before anything is
+    // written to it: from here on an earlier session's cleanup deletes nothing there, and ending this session
+    // tidies the folder instead, including anything the earlier session's cleanup left behind.
     mine.key = cacheSub;
+    mine.dir = dir;
     // Reopening the file just closed uses the same folder: give its killed ffmpeg runs a moment to stop so they
     // do not write over the new files, but never wait long on a process that will not die.
     const earlier = tidying.get(cacheSub);
     if (earlier) await Promise.race([earlier, new Promise((r) => window.setTimeout(r, TIDY_WAIT_MS))]);
     if (!live()) return;
-    const dir = await tempDir(cacheSub);
-    if (!live()) return;
-    mine.dir = dir;
     let previewPath = path;
     if (needsProxy(info, canPlay)) {
       preparing = true;
@@ -249,8 +267,9 @@ async function openFile(path: string): Promise<void> {
     }
     preparing = false;
     dispatch({ type: 'loaded', info, previewPath });
-    // temp_dir creates the folder (again, if it was cleaned up meanwhile); delete_file tidies a failed run.
-    const thumbFs = { ensureDir: async () => { await tempDir(cacheSub); }, deleteFile };
+    // temp_dir creates the folder (again, if it was cleaned up meanwhile); delete_file tidies a failed run, but only
+    // while no reopened clip owns the folder (a run killed by closing can take a while to die).
+    const thumbFs = { ensureDir: async () => { await tempDir(cacheSub); }, deleteFile, inUse: folderTaken(mine, cacheSub) };
     const thumbs = makeThumbnails(tauriRunner, info, dir, thumbFs, THUMB_COUNT, 4, signal);
     mine.tasks.push(thumbs);
     thumbs.then((t) => {

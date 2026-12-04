@@ -116,23 +116,32 @@ export function previewFiles(dir: string): string[] {
 }
 
 /**
- * Deletes previewFiles(dir) one at a time, best effort (a file that cannot be deleted is skipped). `inUse` is asked
- * right before each delete: once it says an open clip owns the folder again (the same file reopened), nothing more
- * is deleted, so a closed clip's cleanup can never remove the reopened clip's preview or thumbnails.
+ * Deletes `paths` one at a time, best effort (a file that cannot be deleted is skipped). `inUse` is asked right
+ * before each delete: once it says another open clip owns the folder (the same file reopened), nothing more is
+ * deleted, so a closed clip's cleanup can never remove the reopened clip's files, which have the same names.
  */
-export async function tidyPreviewFiles(
-  dir: string, deleteFile: (path: string) => Promise<void>, inUse: () => boolean,
+async function deleteWhileFree(
+  paths: string[], deleteFile: (path: string) => Promise<void>, inUse: () => boolean,
 ): Promise<void> {
-  for (const p of previewFiles(dir)) {
+  for (const p of paths) {
     if (inUse()) return;
     await deleteFile(p).catch(() => {});
   }
+}
+
+/** Deletes previewFiles(dir) after the clip is closed; see deleteWhileFree for `inUse`. */
+export async function tidyPreviewFiles(
+  dir: string, deleteFile: (path: string) => Promise<void>, inUse: () => boolean,
+): Promise<void> {
+  await deleteWhileFree(previewFiles(dir), deleteFile, inUse);
 }
 
 /** Folder operations makeThumbnails needs; the webview passes Tauri commands, tests pass node:fs. */
 export interface ThumbFs {
   ensureDir: (dir: string) => Promise<void>;
   deleteFile: (path: string) => Promise<void>;
+  /** True once another open clip owns `dir` (same predicate as tidyPreviewFiles); failure cleanup then stops. */
+  inUse?: () => boolean;
 }
 
 /**
@@ -168,13 +177,8 @@ export async function makeThumbnails(
   };
   await Promise.all(Array.from({ length: Math.min(concurrency, count) }, worker));
   if (failure !== null) {
-    for (const p of paths) {
-      try {
-        await fs.deleteFile(p);
-      } catch {
-        // best effort: the thumbnail error is the one to report
-      }
-    }
+    // Best effort: the thumbnail error is the one to report. Never deletes from a folder a reopened clip owns.
+    await deleteWhileFree(paths, fs.deleteFile, fs.inUse ?? (() => false));
     throw failure;
   }
   return paths;
