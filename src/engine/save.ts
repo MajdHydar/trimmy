@@ -1,4 +1,4 @@
-import { classifyFailure } from './probe';
+import { failureFromStderr } from './probe';
 import { findStartKeyframe } from './keyframes';
 import { buildLosslessArgs } from './lossless';
 import { parseProgress } from './progress';
@@ -7,18 +7,32 @@ import { planSmall, SMALL, type SmallPlan } from './sizing';
 import type { H264Encoder } from './encoders';
 import { EngineError, type MediaInfo, type ProcessRunner } from './types';
 
+type DeleteFile = (path: string) => Promise<void>;
+
+/** Best-effort delete: a cleanup that throws (sync or async) must never replace the error that caused it. */
+async function discard(deleteFile: DeleteFile, path: string): Promise<void> {
+  try {
+    await deleteFile(path);
+  } catch {
+    // ignored: the caller's own error, or the next attempt's -y overwrite, is what matters
+  }
+}
+
+/** Deletes the partial output, then throws `e`. */
+const failer = (deleteFile: DeleteFile, outPath: string) => async (e: EngineError): Promise<never> => {
+  await discard(deleteFile, outPath);
+  throw e;
+};
+
 export async function runLossless(
   runner: ProcessRunner,
   p: {
     info: MediaInfo; startS: number; endS: number; sound: boolean; outPath: string;
-    deleteFile: (path: string) => Promise<void>;
+    deleteFile: DeleteFile;
     onProgress?: (f: number) => void; signal?: AbortSignal;
   },
 ): Promise<{ outPath: string; startKfS: number }> {
-  const fail = async (e: EngineError): Promise<never> => {
-    await p.deleteFile(p.outPath).catch(() => {});
-    throw e;
-  };
+  const fail = failer(p.deleteFile, p.outPath);
   if (p.signal?.aborted) return fail(new EngineError('cancelled'));
 
   const startKfS = await findStartKeyframe(runner, p.info, p.startS);
@@ -33,9 +47,7 @@ export async function runLossless(
     },
   });
   if (p.signal?.aborted) return fail(new EngineError('cancelled'));
-  if (r.code !== 0) {
-    return fail(new EngineError(classifyFailure(r.stderr), r.stderr.trim().split(/\r?\n/).slice(-5).join('\n')));
-  }
+  if (r.code !== 0) return fail(failureFromStderr(r.stderr));
   return { outPath: p.outPath, startKfS };
 }
 
@@ -44,14 +56,11 @@ export async function runSmall(
   p: {
     info: MediaInfo; startS: number; endS: number; sound: boolean; encoder: H264Encoder; outPath: string;
     getSize: (path: string) => Promise<number>;
-    deleteFile: (path: string) => Promise<void>;
+    deleteFile: DeleteFile;
     onProgress?: (f: number) => void; signal?: AbortSignal;
   },
 ): Promise<{ outPath: string; bytes: number; plan: SmallPlan }> {
-  const fail = async (e: EngineError): Promise<never> => {
-    await p.deleteFile(p.outPath).catch(() => {});
-    throw e;
-  };
+  const fail = failer(p.deleteFile, p.outPath);
   if (p.signal?.aborted) return fail(new EngineError('cancelled'));
 
   const durationS = p.endS - p.startS;
@@ -72,16 +81,20 @@ export async function runSmall(
       },
     });
     if (p.signal?.aborted) return fail(new EngineError('cancelled'));
-    if (r.code !== 0) {
-      return fail(new EngineError(classifyFailure(r.stderr), r.stderr.trim().split(/\r?\n/).slice(-5).join('\n')));
+    if (r.code !== 0) return fail(failureFromStderr(r.stderr));
+    let bytes: number;
+    try {
+      bytes = await p.getSize(p.outPath);
+    } catch (e) {
+      return fail(new EngineError('failed', `could not read the output size: ${e instanceof Error ? e.message : String(e)}`));
     }
-    const bytes = await p.getSize(p.outPath);
     if (bytes <= SMALL.targetBytes) {
       p.onProgress?.(1);
       return { outPath: p.outPath, bytes, plan };
     }
     if (attempt === MAX_RETRIES) return fail(new EngineError('oversize'));
     plan = { ...plan, videoKbps: Math.floor(plan.videoKbps * (SMALL.targetBytes / bytes) * 0.97) };
-    await p.deleteFile(p.outPath);
+    // The next attempt writes with -y, so a delete that fails here is harmless.
+    await discard(p.deleteFile, p.outPath);
   }
 }

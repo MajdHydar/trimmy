@@ -97,6 +97,11 @@ export function classifyFailure(stderr: string): EngineErrorCode {
   return 'failed';
 }
 
+/** A classified EngineError for a failed ffmpeg/ffprobe run, carrying the last few lines of its stderr. */
+export function failureFromStderr(stderr: string): EngineError {
+  return new EngineError(classifyFailure(stderr), stderr.trim().split(/\r?\n/).slice(-5).join('\n'));
+}
+
 export async function probe(runner: ProcessRunner, path: string): Promise<MediaInfo> {
   const r = await runner.run('ffprobe', probeArgs(path));
   if (r.code !== 0) {

@@ -132,6 +132,37 @@ describe('runSmall fit loop (fake runner)', () => {
   });
 });
 
+describe('runSmall cleanup never masks the real error (fake runner)', () => {
+  const okRunner: ProcessRunner = { run: async () => ({ code: 0, stdout: '', stderr: '' }) };
+  const base = { info: info(), startS: 0, endS: 30, sound: true, encoder: 'h264_nvenc' as H264Encoder, outPath: 'o.mp4' };
+
+  it('a delete that throws during failure cleanup still surfaces the ffmpeg error', async () => {
+    const bad: ProcessRunner = { run: async () => ({ code: 1, stdout: '', stderr: 'No space left on device' }) };
+    const p = { ...base, getSize: async () => 1, deleteFile: (): Promise<void> => { throw new Error('delete boom'); } };
+    await expect(runSmall(bad, p)).rejects.toMatchObject({ name: 'EngineError', code: 'disk-full' });
+    const rejecting = { ...p, deleteFile: async () => { throw new Error('delete boom'); } };
+    await expect(runSmall(bad, rejecting)).rejects.toMatchObject({ name: 'EngineError', code: 'disk-full' });
+  });
+  it('a failed delete between size-fit attempts does not abort the save', async () => {
+    const sizes = [21e6, 18.5e6];
+    let n = 0;
+    const p = { ...base, getSize: async () => sizes[n++], deleteFile: async () => { throw new Error('delete boom'); } };
+    await expect(runSmall(okRunner, p)).resolves.toMatchObject({ bytes: 18.5e6 });
+  });
+  it('a size read that fails becomes a classified failure and the output is deleted', async () => {
+    const deleted: string[] = [];
+    const p = { ...base, getSize: async (): Promise<number> => { throw new Error('stat boom'); },
+      deleteFile: async (f: string) => { deleted.push(f); } };
+    await expect(runSmall(okRunner, p)).rejects.toMatchObject({ name: 'EngineError', code: 'failed' });
+    expect(deleted).toEqual(['o.mp4']);
+  });
+  it('a cancel before start with a throwing delete is still cancelled', async () => {
+    const ac = new AbortController(); ac.abort();
+    const p = { ...base, signal: ac.signal, getSize: async () => 1, deleteFile: (): Promise<void> => { throw new Error('x'); } };
+    await expect(runSmall(okRunner, p)).rejects.toMatchObject({ code: 'cancelled' });
+  });
+});
+
 describe.skipIf(!ffmpegAvailable())('runSmall (integration)', () => {
   let encoder: H264Encoder | null = null;
   beforeAll(async () => {

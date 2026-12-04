@@ -210,6 +210,20 @@ describe.skipIf(!ffmpegAvailable())('runLossless (integration)', () => {
   });
 });
 
+describe('runLossless cleanup never masks the real error (fake runner)', () => {
+  it('a delete that throws during failure cleanup still surfaces the ffmpeg error', async () => {
+    const runner = { run: async (bin: string) => bin === 'ffprobe'
+      ? { code: 0, stdout: '0.000000\n', stderr: '' }
+      : { code: 1, stdout: '', stderr: 'av_interleaved_write_frame(): No space left on device' } };
+    const base = { info: info(), startS: 1, endS: 3, sound: true, outPath: 'o.mp4' };
+    const sync = (): Promise<void> => { throw new Error('delete boom'); };
+    await expect(runLossless(runner as never, { ...base, deleteFile: sync }))
+      .rejects.toMatchObject({ name: 'EngineError', code: 'disk-full' });
+    await expect(runLossless(runner as never, { ...base, deleteFile: async () => { throw new Error('delete boom'); } }))
+      .rejects.toMatchObject({ name: 'EngineError', code: 'disk-full' });
+  });
+});
+
 describe('findStartKeyframe failures', () => {
   const info = { path: 'x.mp4', video: { index: 0 } } as unknown as MediaInfo;
   it('throws EngineError when ffprobe exits non-zero', async () => {

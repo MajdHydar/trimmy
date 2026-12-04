@@ -1,5 +1,5 @@
 import { EngineError, type MediaInfo, type ProcessRunner } from './types';
-import { classifyFailure } from './probe';
+import { failureFromStderr } from './probe';
 
 /** Latest keyframe at or before startS; falls back to the first keyframe (or 0 if there are none). */
 export function snapStart(keyframes: number[], startS: number): number {
@@ -19,13 +19,11 @@ export function parseKeyframes(stdout: string): number[] {
   return stdout.split(/\r?\n/).map((l) => parseFloat(l.split(',')[0])).filter((n) => !Number.isNaN(n));
 }
 
-const tail = (t: string) => t.trim().split(/\r?\n/).slice(-5).join('\n');
-
 /** Raw time of the keyframe a lossless cut starting at startS must begin from. */
 export async function findStartKeyframe(runner: ProcessRunner, info: MediaInfo, startS: number): Promise<number> {
   const read = async (from: number) => {
     const r = await runner.run('ffprobe', keyframeArgs(info.path, info.video.index, from, startS + 0.05));
-    if (r.code !== 0) throw new EngineError(classifyFailure(r.stderr), tail(r.stderr));
+    if (r.code !== 0) throw failureFromStderr(r.stderr);
     return parseKeyframes(r.stdout);
   };
   const from = Math.max(0, startS - 10);
