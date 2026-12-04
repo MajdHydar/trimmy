@@ -235,6 +235,20 @@ describe('src-tauri/LICENSES (shipped in the installer and portable zip)', () =>
     expect(read('LICENSES/THIRD-PARTY.md')).toContain('based in part on the work of the Independent JPEG Group');
   });
 
+  it("carries the notices of FFmpeg's own files that are under MIT, ISC or BSD licences", () => {
+    const p1 = part(1);
+    expect(p1).toContain('--- Files in FFmpeg under other permissive licences ---');
+    expect(p1).toContain('Rich Felker'); // libavutil/avsscanf.c (MIT, from musl)
+    expect(p1).toContain('Kokem'); // libavfilter/ebur128.c (MIT, from libebur128)
+    expect(p1).toContain('Theodore Ts'); // libavutil/uuid.c (BSD, binary copies must carry the notice)
+    expect(p1).toContain('Michael Niedermayer'); // libavcodec/faandct.c (ISC)
+    expect(p1).toContain('MIPS Technologies, Inc.'); // libavutil/fixed_dsp.c and others (BSD)
+    expect(p1).toContain('The WebRTC project authors'); // libavcodec/ilbcdec.c (BSD)
+    expect(p1).toContain('Sandflow Consulting LLC'); // libavformat/imf*.c (BSD)
+    expect(p1).toContain('Copyright (C) 2005-2024 x264 project'); // libavutil/x86/x86inc.asm (ISC)
+    expect(read('LICENSES/THIRD-PARTY.md')).toContain("FFmpeg's own source files that are under MIT, ISC, BSD");
+  });
+
   it('carries the notices of code that libraries bundle from other projects', () => {
     const sdl = entry('SDL2');
     expect(sdl).toContain('Adrien Descamps');
