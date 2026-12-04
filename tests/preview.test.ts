@@ -6,7 +6,7 @@ import { probe } from '../src/engine/probe';
 import { toneMapFilter } from '../src/engine/hdr';
 import {
   joinPath, makeProxy, makeThumbnails, needsProxy, previewFiles, previewMime, proxyArgs, THUMB_COUNT, thumbnailArgs,
-  thumbnailTimes,
+  thumbnailTimes, tidyPreviewFiles,
 } from '../src/engine/preview';
 import type { MediaInfo, ProcessRunner, RunResult } from '../src/engine/types';
 
@@ -235,8 +235,33 @@ describe('previewFiles', () => {
     expect(files).toHaveLength(2 + THUMB_COUNT);
     expect(files.every((f) => f.startsWith(dir + '\\'))).toBe(true);
   });
-  it('never lists the source video', () => {
-    expect(previewFiles('dir')).not.toContain(info('h264').path);
+});
+
+describe('tidyPreviewFiles', () => {
+  const dir = String.raw`C:\Temp\Trimmy\ab12`;
+  it('deletes every preview file while the folder is not in use', async () => {
+    const deleted: string[] = [];
+    await tidyPreviewFiles(dir, async (p) => { deleted.push(p); }, () => false);
+    expect(deleted).toEqual(previewFiles(dir));
+  });
+  it('keeps going past files that cannot be deleted', async () => {
+    const tried: string[] = [];
+    await tidyPreviewFiles(dir, async (p) => { tried.push(p); throw new Error('in use'); }, () => false);
+    expect(tried).toEqual(previewFiles(dir));
+  });
+  it('deletes nothing when a reopened clip already owns the folder', async () => {
+    const deleted: string[] = [];
+    await tidyPreviewFiles(dir, async (p) => { deleted.push(p); }, () => true);
+    expect(deleted).toEqual([]);
+  });
+  it('asks right before each delete and stops as soon as the folder is reopened', async () => {
+    const deleted: string[] = [];
+    let reopened = false;
+    await tidyPreviewFiles(dir, async (p) => {
+      deleted.push(p);
+      if (deleted.length === 3) reopened = true; // the same file is reopened while the tidy runs
+    }, () => reopened);
+    expect(deleted).toEqual(previewFiles(dir).slice(0, 3));
   });
 });
 

@@ -19,10 +19,18 @@ export function parseKeyframes(stdout: string): number[] {
   return stdout.split(/\r?\n/).map((l) => parseFloat(l.split(',')[0])).filter((n) => !Number.isNaN(n));
 }
 
-/** Raw time of the keyframe a lossless cut starting at startS must begin from. */
-export async function findStartKeyframe(runner: ProcessRunner, info: MediaInfo, startS: number): Promise<number> {
+/**
+ * Raw time of the keyframe a lossless cut starting at startS must begin from. Aborting `signal` kills the running
+ * ffprobe, starts no further read, and rejects with code 'cancelled'.
+ */
+export async function findStartKeyframe(
+  runner: ProcessRunner, info: MediaInfo, startS: number, signal?: AbortSignal,
+): Promise<number> {
   const read = async (from: number) => {
-    const r = await runner.run('ffprobe', keyframeArgs(info.path, info.video.index, from, startS + 0.05));
+    const cancelled = () => new EngineError('cancelled', 'keyframe search cancelled');
+    if (signal?.aborted) throw cancelled();
+    const r = await runner.run('ffprobe', keyframeArgs(info.path, info.video.index, from, startS + 0.05), { signal });
+    if (signal?.aborted) throw cancelled();
     if (r.code !== 0) throw failureFromStderr(r.stderr);
     return parseKeyframes(r.stdout);
   };

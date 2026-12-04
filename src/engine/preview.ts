@@ -115,6 +115,20 @@ export function previewFiles(dir: string): string[] {
   return [`${base}.mp4`, `${base}.webm`, ...thumbnailPaths(dir)];
 }
 
+/**
+ * Deletes previewFiles(dir) one at a time, best effort (a file that cannot be deleted is skipped). `inUse` is asked
+ * right before each delete: once it says an open clip owns the folder again (the same file reopened), nothing more
+ * is deleted, so a closed clip's cleanup can never remove the reopened clip's preview or thumbnails.
+ */
+export async function tidyPreviewFiles(
+  dir: string, deleteFile: (path: string) => Promise<void>, inUse: () => boolean,
+): Promise<void> {
+  for (const p of previewFiles(dir)) {
+    if (inUse()) return;
+    await deleteFile(p).catch(() => {});
+  }
+}
+
 /** Folder operations makeThumbnails needs; the webview passes Tauri commands, tests pass node:fs. */
 export interface ThumbFs {
   ensureDir: (dir: string) => Promise<void>;

@@ -253,4 +253,31 @@ describe('findStartKeyframe failures', () => {
     const runner = { run: async () => ({ code: 0, stdout: '', stderr: '' }) };
     await expect(findStartKeyframe(runner as never, info, 5)).rejects.toBeInstanceOf(EngineError);
   });
+  it('passes the abort signal to ffprobe', async () => {
+    const seen: (AbortSignal | undefined)[] = [];
+    const runner = { run: async (_b: string, _a: string[], o?: { signal?: AbortSignal }) => {
+      seen.push(o?.signal);
+      return { code: 0, stdout: '6.000000\n', stderr: '' };
+    } };
+    const ac = new AbortController();
+    expect(await findStartKeyframe(runner as never, info, 5, ac.signal)).toBe(6);
+    expect(seen).toEqual([ac.signal]);
+  });
+  it('rejects as cancelled, without a second read, once aborted', async () => {
+    const ac = new AbortController();
+    let calls = 0;
+    // Killed ffprobe: the runner resolves with code -1 and no keyframes.
+    const runner = { run: async () => { calls++; ac.abort(); return { code: -1, stdout: '', stderr: '' }; } };
+    await expect(findStartKeyframe(runner as never, info, 15, ac.signal))
+      .rejects.toMatchObject({ name: 'EngineError', code: 'cancelled' });
+    expect(calls).toBe(1);
+  });
+  it('starts no ffprobe when already aborted', async () => {
+    const ac = new AbortController();
+    ac.abort();
+    let calls = 0;
+    const runner = { run: async () => { calls++; return { code: 0, stdout: '0\n', stderr: '' }; } };
+    await expect(findStartKeyframe(runner as never, info, 5, ac.signal)).rejects.toMatchObject({ code: 'cancelled' });
+    expect(calls).toBe(0);
+  });
 });
