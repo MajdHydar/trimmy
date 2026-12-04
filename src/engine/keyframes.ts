@@ -28,8 +28,10 @@ export async function findStartKeyframe(runner: ProcessRunner, info: MediaInfo, 
     if (r.code !== 0) throw new EngineError(classifyFailure(r.stderr), tail(r.stderr));
     return parseKeyframes(r.stdout);
   };
-  let kfs = await read(Math.max(0, startS - 10));
-  if (!kfs.some((k) => k <= startS)) kfs = await read(0);
+  const from = Math.max(0, startS - 10);
+  let kfs = await read(from);
+  // Nothing at or before start in the 10 s window: read again from 0 (pointless if the window already began at 0).
+  if (from > 0 && !kfs.some((k) => k <= startS)) kfs = await read(0);
   if (!kfs.length) throw new EngineError('failed', `no keyframes found before ${startS.toFixed(3)}s`);
   return snapStart(kfs, startS);
 }

@@ -48,14 +48,17 @@ describe('buildLosslessArgs', () => {
   it('re-encodes only non-AAC audio', () => {
     for (const codec of ['opus', 'pcm_s16le']) {
       const a = buildLosslessArgs({ ...base, info: info({}, [{ index: 1, codec, channels: 2 }]), sound: true });
-      seq(a, ['-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k']);
+      seq(a, ['-c:v', 'copy', '-c:a:0', 'aac', '-b:a:0', '192k']);
       expect(a).not.toContain('-c');
     }
   });
-  it('mixed tracks re-encode when any is non-AAC', () => {
+  it('mixed tracks: copies the AAC track and converts only the others', () => {
     const a = buildLosslessArgs({ ...base, sound: true,
-      info: info({}, [{ index: 1, codec: 'aac', channels: 2 }, { index: 2, codec: 'opus', channels: 2 }]) });
-    expect(a).toContain('aac');
+      info: info({}, [{ index: 1, codec: 'aac', channels: 2 }, { index: 2, codec: 'opus', channels: 2 },
+        { index: 3, codec: 'pcm_s16le', channels: 2 }]) });
+    seq(a, ['-c:v', 'copy', '-c:a:0', 'copy', '-c:a:1', 'aac', '-b:a:1', '192k', '-c:a:2', 'aac', '-b:a:2', '192k']);
+    expect(a).not.toContain('-c:a');
+    expect(a).not.toContain('-b:a:0');
   });
   it('no audio tracks: no audio flags and no -an', () => {
     const a = buildLosslessArgs({ ...base, info: info({}, []), sound: true });
@@ -131,6 +134,34 @@ describe.skipIf(!ffmpegAvailable())('runLossless (integration)', () => {
     expect(o.audio[0].codec).toBe('aac');
   });
 
+  it('mixed AAC + Opus: the AAC track is copied bit for bit, only the Opus track is converted', async () => {
+    const src = `${TMP}/aac_opus.mkv`;
+    const g = await nodeRunner.run('ffmpeg', ['-v', 'error',
+      '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=30:duration=4',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4',
+      '-f', 'lavfi', '-i', 'sine=frequency=880:duration=4',
+      '-map', '0:v', '-map', '1:a', '-map', '2:a',
+      '-c:v', 'libx264', '-g', '30', '-pix_fmt', 'yuv420p',
+      '-c:a:0', 'aac', '-b:a:0', '96k', '-c:a:1', 'libopus', '-shortest', '-y', src]);
+    expect(g.code, g.stderr).toBe(0);
+    const i = await probe(nodeRunner, src);
+    expect(i.audio.map((a) => a.codec)).toEqual(['aac', 'opus']);
+    const out = `${TMP}/aac_opus.mp4`;
+    await runLossless(nodeRunner, { info: i, startS: 0, endS: i.durationS, sound: true, outPath: out, deleteFile: del });
+    const o = await probe(nodeRunner, out);
+    expect(o.audio.map((a) => a.codec)).toEqual(['aac', 'aac']);
+    // Full range: every packet of the AAC track hashes the same as the source, so it was copied, not re-encoded.
+    // Column 6 of framemd5 is the packet data hash (side data, when present, adds columns after it).
+    const packetHashes = async (path: string) => {
+      const p = await nodeRunner.run('ffmpeg', ['-v', 'error', '-i', path, '-map', '0:a:0', '-c', 'copy', '-f', 'framemd5', '-']);
+      expect(p.code, p.stderr).toBe(0);
+      return p.stdout.split(/\r?\n/).filter((l) => l && !l.startsWith('#')).map((l) => l.split(',')[5].trim());
+    };
+    const got = await packetHashes(out);
+    expect(got.length).toBeGreaterThan(10);
+    expect(got).toEqual(await packetHashes(src));
+  });
+
   it('converts mov PCM to h264 + aac', async () => {
     const i = await probe(nodeRunner, `${FIX}/h264_pcm.mov`);
     const out = `${TMP}/pcm.mp4`;
@@ -184,6 +215,24 @@ describe('findStartKeyframe failures', () => {
   it('throws EngineError when ffprobe exits non-zero', async () => {
     const runner = { run: async () => ({ code: 1, stdout: '', stderr: 'boom\nNo space left on device' }) };
     await expect(findStartKeyframe(runner as never, info, 5)).rejects.toMatchObject({ name: 'EngineError', code: 'disk-full' });
+  });
+  it('does not re-read from 0 when the first read already started at 0', async () => {
+    const calls: string[][] = [];
+    const runner = { run: async (_b: string, args: string[]) => { calls.push(args); return { code: 0, stdout: '6.000000\n', stderr: '' }; } };
+    expect(await findStartKeyframe(runner as never, info, 5)).toBe(6);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toContain('0.000000%5.050000');
+  });
+  it('re-reads from 0 when the 10 s window had no keyframe at or before start', async () => {
+    const calls: string[][] = [];
+    const runner = { run: async (_b: string, args: string[]) => {
+      calls.push(args);
+      return { code: 0, stdout: calls.length === 1 ? '' : '0.000000\n', stderr: '' };
+    } };
+    expect(await findStartKeyframe(runner as never, info, 15)).toBe(0);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toContain('5.000000%15.050000');
+    expect(calls[1]).toContain('0.000000%15.050000');
   });
   it('throws EngineError when no keyframes are found', async () => {
     const runner = { run: async () => ({ code: 0, stdout: '', stderr: '' }) };

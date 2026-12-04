@@ -19,7 +19,13 @@ export function buildLosslessArgs(p: {
   } else if (info.audio.every((a) => a.codec === 'aac')) {
     args.push('-c', 'copy');
   } else {
-    args.push('-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k');
+    // Per output audio stream: `0:a?` maps the tracks in probe order, so output track N is info.audio[N].
+    // AAC tracks are copied untouched; only the others are converted.
+    args.push('-c:v', 'copy');
+    info.audio.forEach((a, n) => {
+      if (a.codec === 'aac') args.push(`-c:a:${n}`, 'copy');
+      else args.push(`-c:a:${n}`, 'aac', `-b:a:${n}`, '192k');
+    });
   }
   args.push('-avoid_negative_ts', 'make_zero', '-movflags', '+faststart',
     '-progress', 'pipe:1', '-nostats', '-y', p.outPath);
