@@ -190,3 +190,65 @@ describe('LICENSES/THIRD-PARTY.md', () => {
     }
   });
 });
+
+// tauri.conf.json bundles src-tauri/LICENSES/ into the installer, and build.yml copies it into the
+// portable zip, so the notices committed there ship with every copy of the app.
+describe('src-tauri/LICENSES (shipped in the installer and portable zip)', () => {
+  const notices = read('src-tauri/LICENSES/THIRD-PARTY-NOTICES.txt');
+  const part = (n: number) => notices.slice(notices.indexOf(`\nPart ${n}. `), notices.indexOf(`\nPart ${n + 1}. `));
+
+  it('holds the third-party notices and a current copy of THIRD-PARTY.md, neither ignored by git', () => {
+    expect(read('src-tauri/LICENSES/THIRD-PARTY.md')).toBe(read('LICENSES/THIRD-PARTY.md'));
+    expect(notices.length).toBeGreaterThan(100_000);
+    // The only src-tauri/LICENSES rule in .gitignore is the one for the files fetch-ffmpeg.ps1 writes.
+    expect(read('.gitignore').match(/^src-tauri\/LICENSES.*$/gm)).toEqual(['src-tauri/LICENSES/FFMPEG-*']);
+    expect(read('LICENSES/THIRD-PARTY.md')).toContain('`THIRD-PARTY-NOTICES.txt`');
+  });
+
+  it('names the pinned FFmpeg build', () => {
+    for (const v of [pin.commit, pin.tag, pin.asset]) expect(part(1)).toContain(v);
+    expect(new Set(notices.match(/autobuild-[0-9-]+/g))).toEqual(new Set([pin.tag]));
+  });
+
+  it('has an entry for every library THIRD-PARTY.md lists as built into FFmpeg', () => {
+    const md = read('LICENSES/THIRD-PARTY.md');
+    const included = md.slice(0, md.indexOf('### Not in this build'));
+    const scripts = [...included.matchAll(/\]\((https:\/\/github\.com\/[^)]+\/scripts\.d\/[^)]+)\)/g)].map((m) => m[1]);
+    expect(scripts.length).toBeGreaterThan(50);
+    for (const s of scripts) expect(part(2), s).toContain(s);
+  });
+
+  it('lists only Rust crates and npm packages that are in the lockfiles', () => {
+    const lock = read('src-tauri/Cargo.lock');
+    const crates = [...part(4).matchAll(/^([A-Za-z0-9_-]+) (\d+\.\d+\.\d+\S*)\n {4}Licence: /gm)];
+    expect(crates.length).toBeGreaterThan(200);
+    for (const [, name, version] of crates) {
+      expect(lock, `${name} ${version} is not in Cargo.lock; regenerate THIRD-PARTY-NOTICES.txt`)
+        .toContain(`name = "${name}"\nversion = "${version}"\n`);
+    }
+    for (const dep of ['tauri', 'tauri-plugin-shell', 'tauri-plugin-dialog', 'tauri-plugin-opener', 'serde', 'clipboard-win', 'windows']) {
+      expect(part(4)).toMatch(new RegExp(`^${dep} \\d`, 'm'));
+    }
+    const npmLock = json('package-lock.json');
+    const pkg = json('package.json');
+    for (const name of Object.keys(pkg.dependencies)) {
+      expect(part(5)).toContain(`${name} ${npmLock.packages[`node_modules/${name}`].version}\n`);
+    }
+  });
+
+  it('includes the full text of every shared licence it refers to', () => {
+    const shared = notices.slice(notices.indexOf('\nPart 6. '));
+    for (const [sec, start] of [
+      ['6.1', 'Apache License'], ['6.2', 'GNU LESSER GENERAL PUBLIC LICENSE'], ['6.3', 'GNU LIBRARY GENERAL PUBLIC LICENSE'],
+      ['6.4', 'GNU LESSER GENERAL PUBLIC LICENSE'], ['6.5', 'GNU GENERAL PUBLIC LICENSE'], ['6.6', 'Mozilla Public License'],
+      ['6.7', 'Boost Software License'],
+    ]) {
+      const at = shared.indexOf(`\n${sec}  `);
+      expect(at, sec).toBeGreaterThan(0);
+      expect(shared.slice(at, at + 400)).toContain(start);
+    }
+    for (const sec of new Set(notices.match(/is in section (\d\.\d)/g))) {
+      expect(shared).toContain(`\n${sec.slice(-3)}  `);
+    }
+  });
+});
