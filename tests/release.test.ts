@@ -105,8 +105,9 @@ describe('release.yml', () => {
       'src-tauri/target/release/bundle/nsis/*.exe',
       'Copy-Item Trimmy-portable.zip $out',
       'src-tauri/LICENSES/FFMPEG-*.txt',
-      'Copy-Item LICENSES/THIRD-PARTY.md $out',
-      'Copy-Item "ffmpeg-source-$($pin.commit).tar.gz" $out',
+      'Copy-Item LICENSES/THIRD-PARTY.md $lic',
+      'Copy-Item "ffmpeg-source-$($pin.commit).tar.gz" $lic',
+      'Compress-Archive -Path "$lic/*" -DestinationPath "$out/licences-and-sources.zip"',
       'SHA256SUMS.txt',
       'Get-FileHash -Algorithm SHA256',
     ]) {
@@ -126,15 +127,17 @@ describe('release.yml', () => {
     expect(build).not.toContain('fetch-lgpl-sources');
     const collect = step(yml, 'Collect release files');
     for (const asset of [
-      'Copy-Item src-tauri/LICENSES/THIRD-PARTY-NOTICES.txt $out',
-      'Copy-Item lgpl-sources/third-party-lgpl-mpl-sources.tar $out',
-      'Copy-Item lgpl-sources/THIRD-PARTY-SOURCES.txt $out',
+      'Copy-Item src-tauri/LICENSES/THIRD-PARTY-NOTICES.txt $lic',
+      'Copy-Item lgpl-sources/third-party-lgpl-mpl-sources.tar $lic',
+      'Copy-Item lgpl-sources/THIRD-PARTY-SOURCES.txt $lic',
     ]) {
       expect(collect).toContain(asset);
       expect(collect.indexOf('SHA256SUMS.txt'), asset).toBeGreaterThan(collect.indexOf(asset));
     }
     const create = step(yml, 'Create draft release');
-    for (const name of ['THIRD-PARTY-NOTICES.txt', 'third-party-lgpl-mpl-sources.tar', 'THIRD-PARTY-SOURCES.txt']) {
+    // The licence files go into one zip, packed before the checksums are written.
+    expect(collect.indexOf('SHA256SUMS.txt')).toBeGreaterThan(collect.indexOf('licences-and-sources.zip'));
+    for (const name of ['licences-and-sources.zip', 'THIRD-PARTY-NOTICES.txt', 'third-party-lgpl-mpl-sources.tar', 'THIRD-PARTY-SOURCES.txt']) {
       expect(create).toContain(`\`${name}\``);
     }
   });

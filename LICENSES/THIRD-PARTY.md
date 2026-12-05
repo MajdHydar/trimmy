@@ -11,13 +11,13 @@ Trimmy ships two programs it did not write, `ffmpeg.exe` and `ffprobe.exe` from 
 | Licence | LGPL-3.0-or-later. The build is configured with `--enable-version3` and without `--enable-gpl` or `--enable-nonfree`. The licence text ships as `FFMPEG-LICENSE.txt`. |
 | Version | `n9.1-7-gb19b76de55` (FFmpeg 9.1 release branch) |
 | Commit | [`b19b76de5528db185d0887a931957afbb16d3194`](https://github.com/FFmpeg/FFmpeg/tree/b19b76de5528db185d0887a931957afbb16d3194) |
-| Source archive | `ffmpeg-source-b19b76de5528db185d0887a931957afbb16d3194.tar.gz`, attached to each release, downloaded from `https://github.com/FFmpeg/FFmpeg/archive/b19b76de5528db185d0887a931957afbb16d3194.tar.gz` |
+| Source archive | `ffmpeg-source-b19b76de5528db185d0887a931957afbb16d3194.tar.gz`, in `licences-and-sources.zip` attached to each release, downloaded from `https://github.com/FFmpeg/FFmpeg/archive/b19b76de5528db185d0887a931957afbb16d3194.tar.gz` |
 | Build | `ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1.zip` (SHA-256 `6a8af335105d39a89a4314b03d913e5e2d37a54301ba3c88e9d4a02b04fdced7`) |
 | Built by | [FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds) (formerly `BtbN/FFmpeg-Builds`), release tag [`autobuild-2026-11-30-12-45`](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-11-30-12-45), variant `win64-lgpl-shared` with the `9.1` add-in. The `lgpl-shared` variant is the `lgpl` variant configured with `--enable-shared --disable-static`. |
 | Build scripts | [`FFmpeg-Builds/FFmpeg-Builds` at `autobuild-2026-11-30-12-45`](https://github.com/FFmpeg-Builds/FFmpeg-Builds/tree/autobuild-2026-11-30-12-45) |
 | Build configuration | `FFMPEG-BUILDCONF.txt`, the output of `ffmpeg -buildconf` for the shipped binary |
 
-`FFMPEG-LICENSE.txt`, `FFMPEG-BUILDCONF.txt` and `FFMPEG-SOURCE.txt` are in the `LICENSES` folder of the installed app and the portable zip, and are attached to each release.
+`FFMPEG-LICENSE.txt`, `FFMPEG-BUILDCONF.txt` and `FFMPEG-SOURCE.txt` are in the `LICENSES` folder of the installed app and the portable zip, and are in `licences-and-sources.zip` attached to each release.
 
 ## Copyright notices
 
@@ -31,7 +31,7 @@ The `win64-lgpl-shared` build links the libraries below statically into the FFmp
 
 Each script link names the upstream repository and the exact commit or tag that the build fetched (`SCRIPT_REPO` and `SCRIPT_COMMIT` at the top of the script), so the source of every library can be fetched from there. Code that some libraries bundle from other projects (for example x86inc and libyuv in libaom and libvpx, yuv2rgb and HIDAPI in SDL2, cJSON and LZ4 in librist, wepoll in libzmq, PFFFT in libsoxr, glslang and SPIRV-Tools in shaderc) is listed with its notice under that library in `THIRD-PARTY-NOTICES.txt`. So are the per-file notices in FreeType, Fontconfig, pixman, cairo and libssh whose holders or wording differ from the library's main licence file.
 
-Each release also attaches `third-party-lgpl-mpl-sources.tar`. It holds the source code of every library below that is under the LGPL or the MPL (with what the build fetched alongside it, such as gnulib, submodules and the Public Suffix List), of mingw-w64, of the MPL-2.0 Rust crates in the FFmpeg DLLs and in `trimmy.exe`, and of the FFmpeg-Builds scripts and patches, each at the commit the build used. `THIRD-PARTY-SOURCES.txt`, attached beside it, lists the repository, commit and SHA-256 of each one. `scripts/fetch-lgpl-sources.ps1` builds both from the list in `scripts/lgpl-sources.json`.
+`licences-and-sources.zip`, attached to each release, also holds `third-party-lgpl-mpl-sources.tar`, which holds the source code of every library below that is under the LGPL or the MPL (with what the build fetched alongside it, such as gnulib, submodules and the Public Suffix List), of mingw-w64, of the MPL-2.0 Rust crates in the FFmpeg DLLs and in `trimmy.exe`, and of the FFmpeg-Builds scripts and patches, each at the commit the build used. `THIRD-PARTY-SOURCES.txt`, attached beside it, lists the repository, commit and SHA-256 of each one. `scripts/fetch-lgpl-sources.ps1` builds both from the list in `scripts/lgpl-sources.json`.
 
 ### Enabled in FFmpeg
 

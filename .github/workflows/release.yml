@@ -133,14 +133,18 @@ jobs:
           if ($installers.Count -ne 1) { throw "Expected one NSIS installer, found $($installers.Count)" }
           Copy-Item -LiteralPath $installers[0].FullName -Destination $out
           Copy-Item Trimmy-portable.zip $out
+          # The licence texts and sources go into one zip, so the release lists only what people download.
+          $lic = 'licences-and-sources'
+          New-Item -ItemType Directory -Force $lic | Out-Null
           $ffmpegTexts = @(Get-ChildItem src-tauri/LICENSES/FFMPEG-*.txt)
           if ($ffmpegTexts.Count -ne 3) { throw "Expected three FFMPEG-*.txt files, found $($ffmpegTexts.Count)" }
-          $ffmpegTexts | Copy-Item -Destination $out
-          Copy-Item LICENSES/THIRD-PARTY.md $out
-          Copy-Item src-tauri/LICENSES/THIRD-PARTY-NOTICES.txt $out
-          Copy-Item "ffmpeg-source-$($pin.commit).tar.gz" $out
-          Copy-Item lgpl-sources/third-party-lgpl-mpl-sources.tar $out
-          Copy-Item lgpl-sources/THIRD-PARTY-SOURCES.txt $out
+          $ffmpegTexts | Copy-Item -Destination $lic
+          Copy-Item LICENSES/THIRD-PARTY.md $lic
+          Copy-Item src-tauri/LICENSES/THIRD-PARTY-NOTICES.txt $lic
+          Copy-Item "ffmpeg-source-$($pin.commit).tar.gz" $lic
+          Copy-Item lgpl-sources/third-party-lgpl-mpl-sources.tar $lic
+          Copy-Item lgpl-sources/THIRD-PARTY-SOURCES.txt $lic
+          Compress-Archive -Path "$lic/*" -DestinationPath "$out/licences-and-sources.zip" -Force
           $sums = Get-ChildItem $out -File | Sort-Object Name | ForEach-Object {
             "$((Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant())  $($_.Name)"
           }
@@ -153,16 +157,17 @@ jobs:
         run: |
           $pin = Get-Content -Raw scripts/ffmpeg-pin.json | ConvertFrom-Json
           $notes = @'
-          Download the installer (the `-setup.exe` file) or `Trimmy-portable.zip`.
+          **Most people: download `{installer}` below and run it.**
+
+          No install wanted? Download `Trimmy-portable.zip`, unzip it anywhere and run `trimmy.exe`.
 
           Windows SmartScreen may block the first run because Trimmy is an unsigned open-source app. Select **More info**, then **Run anyway**.
 
           Tested on Windows 11 with NVIDIA RTX 50-series graphics and AMD integrated graphics. Not yet tested: Intel graphics (Quick Sync) and Windows 10.
 
-          `SHA256SUMS.txt` lists a SHA-256 checksum for every file in this release. FFmpeg is licensed under the LGPL-3.0. Its licence (`FFMPEG-LICENSE.txt`), build configuration (`FFMPEG-BUILDCONF.txt`), source location (`FFMPEG-SOURCE.txt`), the source archive for commit {commit} and the list of libraries built into it (`THIRD-PARTY.md`) are attached.
-
-          `THIRD-PARTY-NOTICES.txt` holds the copyright notices and licence texts of everything Trimmy ships. `third-party-lgpl-mpl-sources.tar` holds the source code of every library under the LGPL or the MPL that is built into the FFmpeg DLLs, of the MPL-2.0 Rust crates in Trimmy and in the FFmpeg DLLs, and of the FFmpeg-Builds scripts and patches, each at the exact commit that was built. `THIRD-PARTY-SOURCES.txt` lists where each one came from.
+          The other files are for checking and for the open-source licences; you do not need them to use Trimmy. `SHA256SUMS.txt` lists a SHA-256 checksum for every download. `licences-and-sources.zip` holds what the licences of Trimmy's parts require to be shared. FFmpeg is licensed under the LGPL-3.0: its licence (`FFMPEG-LICENSE.txt`), build configuration (`FFMPEG-BUILDCONF.txt`), source location (`FFMPEG-SOURCE.txt`), the source archive for commit {commit} and the list of libraries built into it (`THIRD-PARTY.md`) are in the zip. So are `THIRD-PARTY-NOTICES.txt`, the copyright notices and licence texts of everything Trimmy ships, and `third-party-lgpl-mpl-sources.tar`, the source code of every library under the LGPL or the MPL that is built into the FFmpeg DLLs, of the MPL-2.0 Rust crates in Trimmy and in the FFmpeg DLLs, and of the FFmpeg-Builds scripts and patches, each at the exact commit that was built. `THIRD-PARTY-SOURCES.txt` lists where each one came from.
           '@
-          Set-Content -Encoding utf8 -LiteralPath release-notes.md -Value $notes.Replace('{commit}', $pin.commit)
+          $installer = @(Get-ChildItem release-files -Filter *-setup.exe -File)[0].Name
+          Set-Content -Encoding utf8 -LiteralPath release-notes.md -Value $notes.Replace('{commit}', $pin.commit).Replace('{installer}', $installer)
           $files = @(Get-ChildItem release-files -File | ForEach-Object { $_.FullName })
           gh release create $env:GITHUB_REF_NAME @files --draft --verify-tag --title "Trimmy $env:GITHUB_REF_NAME" --notes-file release-notes.md
